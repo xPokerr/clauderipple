@@ -1715,11 +1715,11 @@ test('the limits pane names each window\'s exact reset and the time left', async
       // One head per provider account, numbered when a provider has several.
       'Claude', 'GPT 1', 'GPT 2',
       // Every share, and how many windows are at 80% or more.
-      '28%', '8%', '12%', '64%', '97%', '사용률이 80% 이상인 한도가 1개 있습니다.',
+      '28%', '8%', '12%', '64%', '97%', '38%', '80% 이상: GPT 주간 97%',
       // Each reset to the minute in local time, and the time left.
       '10월 10일 (토) 오후 3:32 초기화', '2시간 12분 남음',
       '10월 13일 (화) 오후 1:20 초기화', '3일 남음',
-      '10월 10일 (토) 오후 2:05 초기화', '45분 남음',
+      '다음 초기화 10월 10일 (토) 오후 2:05', '45분 남음',
       // A reset already passed says so; a window without one says that.
       '초기화 시간(10월 10일 (토) 오후 1:05)이 지났습니다.', '표시된 사용률은 초기화 전 값일 수 있습니다.',
       '이 한도는 초기화 시간을 확인할 수 없습니다.',
@@ -1735,23 +1735,21 @@ test('the limits pane names each window\'s exact reset and the time left', async
     await none.unmount()
   }
   expect(calls).toEqual(['close', 'close'])
-  // The desktop heads the pane with the window closest to its cap, as a dial and in words, and draws
-  // each share as a bar.
+  // The desktop heads the pane with the windows past 80% by name, and draws each provider's share
+  // as a bar, two accounts as their mean.
   const desktop = await mount($, 'limits-desktop', 'desktop', 80)
-  expect(await desktop.find({ type: 'Text', text: '최고 사용률' })).toBeDefined()
-  expect(await desktop.find({ type: 'Text', text: 'GPT 2 주간 97%' })).toBeDefined()
-  expect(await svgByAlt(desktop, '최고 사용률 GPT 2 주간 97%')).toBeDefined()
-  for (const alt of ['5시간 28%', '주간 8%', '5시간 12%', '5시간 64%', '주간 97%']) expect(await svgByAlt(desktop, alt), alt).toBeDefined()
+  expect(await desktop.find({ type: 'Text', text: '80% 이상: GPT 주간 97%' })).toBeDefined()
+  for (const alt of ['5시간 28%', '주간 8%', '5시간 38%', '주간 97%']) expect(await svgByAlt(desktop, alt), alt).toBeDefined()
   await desktop.unmount()
   const en = await mount($, 'limits-en', 'desktop', 80)
   const english = (await en.findAll({ type: 'Text' })).map(text => text.text).join('\n')
-  for (const text of ['Plan limits', 'Resets Sat, Oct 10, 3:32 PM', '2h 12m left', 'Resets Tue, Oct 13, 1:20 PM', '3d left', 'Its reset time (Sat, Oct 10, 1:05 PM) has passed.', 'One window is at 80% or more.']) expect(english, text).toContain(text)
+  for (const text of ['Plan limits', 'Resets Sat, Oct 10, 3:32 PM', '2h 12m left', 'Resets Tue, Oct 13, 1:20 PM', '3d left', 'Its reset time (Sat, Oct 10, 1:05 PM) has passed.', 'At 80% or more: GPT Weekly 97%']) expect(english, text).toContain(text)
   await en.unmount()
 })
 
 // 2026-11-04: the pane lists every Claude account the owner added, numbered, each with its label
-// and the one in use marked; save mode's sentence stands once, under the account in use. The band's
-// row keeps to that account alone, unnumbered.
+// and the one in use marked; save mode's sentence stands once, in Claude's tile. With the band set
+// to the account in use (2026-12-27), its row keeps to that account alone, numbered.
 test('the limits pane lists every account, labelled and the one in use marked; the row keeps to it', async ($, on) => {
   const at = (h: number) => new Date(NOW + h * 3_600_000).toISOString()
   const limits = [
@@ -1763,7 +1761,7 @@ test('the limits pane lists every account, labelled and the one in use marked; t
   const view = { items: limits, saveUntil: NOW + 3_600_000 }
   for (const surface of SURFACES) drawPane(on, 'accounts-' + surface, el => renderLimits(el, { ...frameOf(surface, 80), lang: 'ko' }, view, { close: () => {} }))
   drawPane(on, 'accounts-narrow', el => renderLimits(el, { ...frameOf('desktop', 44), lang: 'ko' }, view, { close: () => {} }))
-  drawPane(on, 'accounts-row', el => renderBand(el, { ...frameOf('desktop', 94), lang: 'ko' }, { ...DASH, extras: ['limits'], limits }, BAND_ACTIONS))
+  drawPane(on, 'accounts-row', el => renderBand(el, { ...frameOf('desktop', 94), lang: 'ko' }, { ...DASH, extras: ['limits'], limits, bandAccounts: 'active' }, BAND_ACTIONS))
   // "사용 중" right after the number, set apart from the account's name: a badge on the desktop,
   // in brackets on the terminal; never one more "·" run at the end of the name.
   const tagged = { desktop: ['work', 'design-team-shared-acco…'], terminal: ['(사용 중)', '· work', '· design-team-shared-acco…'] }
@@ -1774,8 +1772,8 @@ test('the limits pane lists every account, labelled and the one in use marked; t
     const said = texts.join('\n')
     expect(said.includes('· 사용 중'), surface).toBe(false)
     expect(said.split('절약 모드가 켜져 있습니다.').length - 1, surface).toBe(1)
-    // The sentence stands under the account in use: after its head, before the next tile's.
-    expect(said.indexOf('절약 모드가 켜져 있습니다.') > said.indexOf('Claude 2'), surface).toBe(true)
+    // The sentence stands in Claude's tile head, before its accounts.
+    expect(said.indexOf('절약 모드가 켜져 있습니다.') < said.indexOf('Claude 2'), surface).toBe(true)
     if (surface === 'terminal') expect(said.split('(사용 중)').length - 1).toBe(2)
     else {
       expect(said.includes('사용 중'), 'the desktop draws the tag, not a Text').toBe(false)
@@ -1789,15 +1787,13 @@ test('the limits pane lists every account, labelled and the one in use marked; t
   await narrow.unmount()
   const row = await mount($, 'accounts-row', 'desktop', 94)
   const shown = (await row.findAll({ type: 'Text' })).map(text => text.text)
-  expect(shown).toContain('Claude')
+  // Every provider keeps to its account in use, numbered so it reads as one of several.
+  expect(shown).toContain('Claude 2')
   expect(shown).toContain('15%')
   expect(shown).not.toContain('81%')
-  expect(shown).not.toContain('Claude 2')
-  // Every provider keeps to its account in use, unnumbered as Claude is (e827192, 2026-11-05).
-  expect(shown).toContain('GPT')
+  expect(shown).toContain('GPT 2')
   expect(shown).toContain('64%')
   expect(shown).not.toContain('23%')
-  expect(shown).not.toContain('GPT 2')
   await row.unmount()
 })
 
@@ -2143,11 +2139,12 @@ test('the pressable limits row lights as the band\'s other buttons do, at the sa
         expect(row.borderColor, skin).toBe(effortNode.props!.borderColor)
         const { scope: _effortScope, ...effortHover } = effortNode.hover!
         const { scope, ...rowHover } = rowNode.hover!
-        expect(rowHover, skin).toEqual(effortHover)
+        // The same edge; the fill is the card Button's own light, so the row adds none.
+        expect(rowHover, skin).toEqual({ borderColor: effortHover.borderColor })
         expect(scope).toBe('ripple-tip-limits-open')
         // No host air above or below the figures; a fact's air either side.
         expect(row.paddingY).toBe(0)
-        expect(row.paddingX).toBe(0.5)
+        expect(row.paddingX).toBe(1)
         const button = nodes.get('limits-open')!
         expect(button.type).toBe('Button')
         expect(button.props?.plain).toBe(true)

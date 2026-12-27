@@ -35,7 +35,7 @@ export const DEFAULTS: Settings = {
   keepWarm: false, keepWarmHours: 2, keepWarmMinTokens: 30000,
   idleCompact: true,
   compactModel: 'claude-haiku-5-5', compactModels: [],
-  swampAlert: false, layout: 'dashboard', appearance: 'auto', skin: 'deep', language: 'auto', hide: ['reason'], extras: [], bandLimits: [], setupDone: false,
+  swampAlert: false, layout: 'dashboard', appearance: 'auto', skin: 'deep', language: 'auto', hide: ['reason'], extras: [], bandLimits: [], bandAccounts: 'total', setupDone: false,
 }
 
 /** The desktop's skins, in the order the panel offers them. */
@@ -374,7 +374,7 @@ export function normalizeSettings(raw: unknown, workers?: readonly Worker[]): Se
     judge: ['haiku', 'jev', 'model'], jevSource: ['typesafe', 'zen', 'command-code'], bias: [-2, -1, 0, 1, 2], floor: EFFORTS,
     delegation: ['normal', 'eager'],
     ceiling: EFFORTS, agentAuto: ['off', 'auto', 'all'], keepWarmHours: [1, 2, 4, 8],
-    layout: ['dashboard', 'minimal'],
+    layout: ['dashboard', 'minimal'], bandAccounts: ['total', 'active'],
     appearance: ['auto', 'dark', 'light'], skin: SKINS, language: ['auto', 'ko', 'en', 'zh', 'ja', 'es', 'pt', 'fr'],
   } as const
   for (const key of Object.keys(choices) as (keyof typeof choices)[]) if ((choices[key] as readonly unknown[]).includes(value[key])) Object.assign(result, { [key]: value[key] })

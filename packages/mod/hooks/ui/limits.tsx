@@ -5,18 +5,18 @@
 // "4시간 뒤" or "수 15:35", and the owner asked for the mod's own look and the exact moment
 // (2026-10-29): the reset as a local date and time to the minute and the time left, both.
 //
-// Every account the owner added has its tile, Claude's stored accounts too (2026-11-04: the pane
-// showed only the Claude account in use). The band's row keeps to the account in use unless the
-// owner's bandLimits choice says otherwise (view.ts bandLimitGroups); the pane lists every one.
+// The pane lists every account, including Claude's stored accounts. The band's row defaults to
+// provider totals, with an account-in-use mode and dashboard overrides (view.ts bandLimitGroups).
 //
-// The desktop draws one capsule, as the Context pane does: a dial of the window closest to its cap
-// with the pane's title and how many windows are past 80%, then a tile per provider account (its
-// colour's dot, "GPT 1"/"GPT 2" when a provider has several, then "사용 중" as a small badge on the
-// one the router serves new turns with, then the account's label, dim, cut before the badge ever is),
-// and in it a line per window: its name, a bar of the share in limitTone's colour, the figure, and
-// under them when it resets and the time left. A window whose reset has passed says so, and that its share may be from before it. Save
-// mode, while on, says until when under Claude's tile (the one in use, of several). The terminal
-// draws the same in lines of text, the badge as "(사용 중)" and the label after a "·".
+// The desktop draws one capsule, as the Context pane does: the title, one line naming the windows
+// at 80% or more, then a tile per provider with a line per window: its name, a bar of the share in
+// limitTone's colour, the figure, and under them when it resets and the time left. A provider with
+// several accounts keeps one tile (2026-12-27): its windows are the total (view.ts
+// totalLimitGroup), under them one short line per account ("GPT 1", "사용 중" as a small badge on
+// the one the router serves new turns with, the account's label, then each window's share and time
+// left), and the head carries the switch for what the band shows, total or account in use. A window
+// whose reset has passed says so. Save mode, while on, says until when in Claude's tile. The
+// terminal draws the same in lines of text, the badge as "(사용 중)" and the label after a "·".
 //
 // A window the router expects to run out before its reset (`exhaustsAt`, 2026-11-09) is at least
 // amber, red within the hour, and says under its reset how long until it runs out at its pace.
@@ -35,15 +35,15 @@ import type { RenderNode } from 'claude-code'
 import type { CostSummary, LimitItem } from '../../types'
 import { CELL_PX, INK, ROW_PX, TONE, barArt, esc, labelPx, r, svg } from './art'
 import type { Tone } from './art'
-import { capsule, closeButton, pic } from './kit'
+import { capsule, closeButton, pic, segmented } from './kit'
 import { DISPLAY, displayText } from './display'
 import { lookOf } from './look'
 import type { Look } from './look'
-import { canDraw, textButton } from './parts'
+import { canDraw, segmented as textSegmented, textButton } from './parts'
 import type { Els } from './parts'
 import { chOf, displayWidth, limitTone, providerColor, svgDoc, textTone } from './theme'
-import { costFigure, exhaustSentence, paceLabel, paceLevel, providerDisplayName, limitGroupAccount, limitGroupName, limitGroupNumbered, limitGroups, limitItemName, limitItemTone, resetMoment, timeLeft } from './view'
-import type { Frame, LimitGroup, LimitsActions, LimitsView } from './view'
+import { costFigure, exhaustSentence, paceLabel, paceLevel, providerDisplayName, limitGroupAccount, limitGroupName, limitGroups, limitItemName, limitItemTone, limitWindowKey, resetMoment, timeLeft, totalLimitGroup } from './view'
+import type { BandAccounts, Frame, LimitGroup, LimitsActions, LimitsView } from './view'
 
 // ---- What each window says -----------------------------------------------------------------------
 
@@ -58,18 +58,40 @@ function resetOf(item: LimitItem, now: number): Reset {
 
 type Tonal = ReturnType<typeof limitTone>
 
-/** The window closest to its cap, with its group: the highest share, the first of equals. */
-function topOf(groups: readonly LimitGroup[]): { group: LimitGroup; item: LimitItem } | null {
-  let top: { group: LimitGroup; item: LimitItem } | null = null
-  for (const group of groups) for (const item of group.items) if (!top || item.percent > top.item.percent) top = { group, item }
-  return top
+/** A provider's tile: its accounts, and the group whose windows head it (their total when it has several). */
+type Tile = { name: string; accounts: LimitGroup[]; head: LimitGroup }
+
+function tilesOf(groups: readonly LimitGroup[], now: number): Tile[] {
+  const by = new Map<string, LimitGroup[]>()
+  for (const group of groups) by.set(group.provider, [...(by.get(group.provider) ?? []), group])
+  return [...by.values()].map(accounts => ({ name: limitGroupName(accounts[0]!, false), accounts, head: accounts.length > 1 ? totalLimitGroup(accounts, now) : accounts[0]! }))
 }
 
-/** How many windows are at 80% or more (limitTone's amber and red), in a sentence. */
-function nearLine(items: readonly LimitItem[], lang: Lang): string {
-  const near = items.filter(item => limitTone(item.percent) !== 'ink').length
-  return near === 0 ? t(lang, 'limits.clear') : near === 1 ? t(lang, 'limits.nearOne') : t(lang, 'limits.near', { count: near })
+/** A total under 80% can hide an account at its cap; name that account instead. */
+function nearLine(tiles: readonly Tile[], lang: Lang): { text: string; tone: Tonal } {
+  const near: { text: string; tone: Tonal }[] = []
+  for (const { name, head, accounts } of tiles) {
+    for (const item of head.items) {
+      const tone = limitTone(item.percent)
+      const window = windowName(item, head, lang)
+      if (tone !== 'ink') near.push({ text: name + ' ' + window + ' ' + percentOf(item), tone })
+      else if (accounts.length > 1) {
+        const key = limitWindowKey(item)
+        for (const account of accounts) {
+          const own = account.items.find(other => limitWindowKey(other) === key)
+          if (!own) continue
+          const tone = limitTone(own.percent)
+          if (tone !== 'ink') near.push({ text: limitGroupName(account, true) + ' ' + window + ' ' + percentOf(own), tone })
+        }
+      }
+    }
+  }
+  if (!near.length) return { text: t(lang, 'limits.clear'), tone: 'ink' }
+  const list = near.map(entry => entry.text).join(', ')
+  return { text: t(lang, 'limits.nearList', { list }), tone: near.some(entry => entry.tone === 'bad') ? 'bad' : 'warn' }
 }
+
+const barOptions = (lang: Lang): { value: BandAccounts; label: string }[] => [{ value: 'total', label: t(lang, 'limits.barTotal') }, { value: 'active', label: t(lang, 'limits.barActive') }]
 
 const isClaudeGroup = (group: LimitGroup): boolean => group.type === 'anthropic' || group.provider === 'claude' || group.provider === 'anthropic'
 
@@ -83,9 +105,9 @@ function saveGroupOf(groups: readonly LimitGroup[]): LimitGroup | undefined {
   return claude.find(group => group.inUse) ?? claude[0]
 }
 
-/** Save mode's sentence under Claude's own windows, while it holds Auto down. */
-function saveLine(view: LimitsView, group: LimitGroup, saveGroup: LimitGroup | undefined, now: number, lang: Lang): string {
-  return group === saveGroup && view.saveUntil !== undefined && view.saveUntil > now ? t(lang, 'limits.saveOn', { date: resetMoment(view.saveUntil, lang) }) : ''
+/** Save mode's sentence under Claude's own tile, while it holds Auto down. */
+function saveLine(view: LimitsView, tile: Tile, saveGroup: LimitGroup | undefined, now: number, lang: Lang): string {
+  return saveGroup && tile.accounts.includes(saveGroup) && view.saveUntil !== undefined && view.saveUntil > now ? t(lang, 'limits.saveOn', { date: resetMoment(view.saveUntil, lang) }) : ''
 }
 
 const percentOf = (item: LimitItem): string => Math.round(item.percent) + '%'
@@ -102,8 +124,6 @@ function windowName(item: LimitItem, group: LimitGroup, lang: Lang): string {
 
 // ---- Desktop -------------------------------------------------------------------------------------
 
-/** The dial's side, px. */
-const DIAL_PX = 56
 /** A window's bar: its height, px, and the least and most it is drawn across. */
 const BAR_H = 8
 const BAR_MIN = 48
@@ -142,31 +162,6 @@ function barOf(frame: Frame, percent: number, tone: Tonal, width: number): strin
     '<g clip-path="url(#c)"><rect width="' + r(width * share) + '" height="' + BAR_H + '" fill="' + fill + '"/></g>')
 }
 
-/** The window closest to its cap as a dial: its share as an arc from the top, the figure in the middle. */
-function dialOf(frame: Frame, percent: number): string {
-  const s = DIAL_PX
-  const c = s / 2
-  const rad = c - 4
-  const stroke = 5
-  const turn = 2 * Math.PI * rad
-  const tone = limitTone(percent)
-  const flat = frame.skin === 'flat'
-  const length = r((turn * Math.max(0, Math.min(100, Math.round(percent)))) / 100)
-  const paint = flat
-    ? (tone === 'warn' ? 'var(--warn)' : tone === 'bad' ? 'var(--bad)' : 'var(--accent)')
-    : tone === 'ink' ? 'url(#g)' : TONE[lightOf(tone) as Tone].hi
-  const ink = flat
-    ? (tone === 'warn' ? 'var(--warn)' : tone === 'bad' ? 'var(--bad)' : 'var(--ink)')
-    : tone === 'ink' ? INK : TONE[lightOf(tone) as Tone].text
-  const figure = Math.round(percent) + '%'
-  const body =
-    '<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#67e8f9"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs>' +
-    '<circle cx="' + c + '" cy="' + c + '" r="' + rad + '" fill="none" stroke="' + (flat ? '#8a867d' : '#fff') + '" stroke-opacity="' + (flat ? 0.22 : 0.12) + '" stroke-width="' + stroke + '"/>' +
-    (length !== '0' ? '<circle cx="' + c + '" cy="' + c + '" r="' + rad + '" fill="none" stroke="' + paint + '" stroke-width="' + stroke + '" stroke-linecap="round" stroke-dasharray="' + length + ' ' + r(turn) + '" transform="rotate(-90 ' + c + ' ' + c + ')"/>' : '') +
-    '<text x="' + c + '" y="' + r(c + 5) + '" text-anchor="middle" font-size="' + (figure.length > 3 ? 12 : 14) + '" font-weight="680" style="fill:' + ink + '">' + figure + '</text>'
-  return flat ? svgDoc(s, s, frame.appearance, body) : svg(s, s, body)
-}
-
 /** The in-use badge's height, px, and its type size: under a line's, so the tile's head keeps its height. */
 const TAG_H = 16
 const TAG_TYPE = 10.5
@@ -188,39 +183,25 @@ function tagOf(frame: Frame, label: string): { source: string; width: number } {
   return { source: flat ? svgDoc(width, TAG_H, frame.appearance, body) : svg(width, TAG_H, body), width }
 }
 
-function headDrawn(el: Els, frame: Frame, view: LimitsView, groups: readonly LimitGroup[], numbered: (g: LimitGroup) => boolean, actions: LimitsActions): RenderNode {
+function headDrawn(el: Els, frame: Frame, view: LimitsView, tiles: readonly Tile[], near: ReturnType<typeof nearLine> | null, actions: LimitsActions): RenderNode {
   const { Box, Text } = el
   const k = lookOf(frame)
   const L = frame.lang
-  const top = topOf(groups)
-  const close = closeButton(el, frame, 'limits-close', t(L, 'settings.close'), actions.close)
-  if (!top) {
-    return (
-      <Box key="limits-head" flexDirection="row" alignItems="center" columnGap={2} width="100%" minWidth={0}>
-        <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-          <Text bold {...k.ink}>{t(L, 'limits.title')}</Text>
-          <Text {...k.sub} wrap="wrap">{t(L, 'limits.empty')}</Text>
-        </Box>
-        {close}
-      </Box>
-    )
-  }
-  const tone = limitTone(top.item.percent)
-  const name = limitGroupName(top.group, numbered(top.group)) + ' ' + windowName(top.item, top.group, L)
   return (
-    <Box key="limits-head" flexDirection="row" alignItems="center" columnGap={2} width="100%" minWidth={0}>
-      {pic(el, 'limits-dial', dialOf(frame, top.item.percent), t(L, 'limits.top') + ' ' + name + ' ' + percentOf(top.item), DIAL_PX, DIAL_PX)}
-      <Box key="limits-say" flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-        <Text bold {...k.ink}>{t(L, 'limits.title')}</Text>
-        <Box flexDirection="row" alignItems="center" columnGap={1} flexWrap="wrap">
-          <Text {...k.sub}>{t(L, 'limits.top')}</Text>
-          <Text bold {...figureWord(k, tone)}>{name + ' ' + percentOf(top.item)}</Text>
+    <Box key="limits-head" flexDirection="column" width="100%" minWidth={0}>
+      <Box key="limits-title" flexDirection="row" alignItems="center" columnGap={2} width="100%" minWidth={0}>
+        <Box flexGrow={1} flexShrink={1} minWidth={0}><Text bold {...k.ink}>{t(L, 'limits.title')}</Text></Box>
+        <Box key="limits-tools" flexDirection="row" alignItems="center" flexShrink={0}>
+          {closeButton(el, frame, 'limits-close', t(L, 'settings.close'), actions.close)}
         </Box>
-        <Text {...k.mute} wrap="wrap">{nearLine(view.items, L)}</Text>
       </Box>
-      <Box key="limits-tools" flexDirection="row" alignItems="center" flexShrink={0}>
-        {close}
-      </Box>
+      <Text {...(near && near.tone !== 'ink' ? figureWord(k, near.tone) : k.sub)} wrap="wrap">{near ? near.text : t(L, 'limits.empty')}</Text>
+      {tiles.some(tile => tile.accounts.length > 1) ? (
+        <Box key="limits-bar" flexDirection="row" alignItems="center" columnGap={1} flexWrap="wrap" marginTop={0.5}>
+          <Text {...k.mute}>{t(L, 'limits.barShows')}</Text>
+          {segmented(el, frame, 'limits-bar', barOptions(L), view.bandAccounts ?? 'total', mode => actions.setBandAccounts?.(mode))}
+        </Box>
+      ) : null}
     </Box>
   )
 }
@@ -274,7 +255,7 @@ function windowDrawn(el: Els, frame: Frame, group: LimitGroup, item: LimitItem, 
   const leftText = reset.kind === 'ahead' ? t(L, 'limits.left', { time: timeLeft(reset.at - frame.now, L) }) : ''
   const when: RenderNode[] = reset.kind === 'ahead'
     ? [
-        <Box key="on" flexShrink={1} minWidth={0}><Text {...k.sub} wrap="wrap">{t(L, 'limits.resetsOn', { date: resetMoment(reset.at, L) })}</Text></Box>,
+        <Box key="on" flexShrink={1} minWidth={0}><Text {...k.sub} wrap="wrap">{t(L, group.accounts ? 'limits.nextReset' : 'limits.resetsOn', { date: resetMoment(reset.at, L) })}</Text></Box>,
         pace
           ? (
             <Box key="left" flexDirection="row" flexWrap="wrap" flexShrink={1} minWidth={0}>
@@ -320,35 +301,96 @@ function windowDrawn(el: Els, frame: Frame, group: LimitGroup, item: LimitItem, 
   }
 }
 
-function groupDrawn(el: Els, frame: Frame, view: LimitsView, group: LimitGroup, numbered: boolean, saveGroup: LimitGroup | undefined): { node: RenderNode; rows: number } {
+/** One account's window in its provider's list: its share and the time left, '—' when the account has no such window. */
+function accountCell(account: LimitGroup, window: LimitItem, head: LimitGroup, now: number, lang: Lang): { name: string; figure: string; left: string; tone: Tonal; note: string } {
+  const name = windowName(window, head, lang)
+  const item = account.items.find(other => limitWindowKey(other) === limitWindowKey(window))
+  if (!item) return { name, figure: '—', left: '', tone: 'ink', note: '' }
+  const reset = resetOf(item, now)
+  const note = exhaustSentence(item, now, lang)
+  return {
+    name,
+    figure: percentOf(item),
+    left: reset.kind === 'ahead' ? ' · ' + timeLeft(reset.at - now, lang) : '',
+    tone: reset.kind === 'passed' ? 'ink' : limitItemTone(item, now),
+    note: reset.kind === 'passed' ? name + ': ' + t(lang, 'limits.passed', { date: resetMoment(reset.at, lang) }) + ' ' + t(lang, 'limits.stale') : note ? name + ': ' + note : '',
+  }
+}
+
+/** Cells the account's name takes at least and at most before its windows. */
+const WHO_MIN = 24
+const WHO_MAX = 46
+
+function accountsDrawn(el: Els, frame: Frame, tile: Tile, room: number): { node: RenderNode; rows: number } {
   const { Box, Text } = el
   const k = lookOf(frame)
   const L = frame.lang
+  const rows = tile.accounts.map(account => ({ account, cells: tile.head.items.map(window => accountCell(account, window, tile.head, frame.now, L)) }))
+  const widths = tile.head.items.map((_, i) => Math.max(...rows.map(row => { const c = row.cells[i]!; return Math.ceil(chOf(c.name + ' ' + c.figure + c.left) * 1.08) })))
+  const windows = widths.reduce((n, w) => n + w + 2, 0)
+  const who = Math.min(room, Math.max(WHO_MIN, Math.min(WHO_MAX, room - windows)))
+  const lines = who + windows <= room ? 1 : 1 + Math.ceil(windows / room)
+  let height = 0
+  const nodes = rows.map(({ account, cells }) => {
+    const { tag, label } = limitGroupAccount(account, true, L)
+    const badge = tag ? tagOf(frame, tag) : null
+    const notes = cells.filter(c => c.note)
+    height += 0.5 + lines * 1.1 + notes.reduce((n, c) => n + linesOf(c.note, room) * 1.05, 0)
+    return (
+      <Box key={'account-' + account.key} flexDirection="column" width="100%" minWidth={0}>
+        <Box key="row" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} width="100%" minWidth={0}>
+          <Box key="who" flexDirection="row" alignItems="center" columnGap={1} width={who} flexShrink={1} minWidth={0}>
+            <Box flexShrink={0}><Text {...k.ink}>{limitGroupName(account, true)}</Text></Box>
+            {badge ? <Box key="tag" flexShrink={0} alignItems="center">{pic(el, 'in-use-' + account.key, badge.source, tag, badge.width, TAG_H)}</Box> : null}
+            {label ? <Box key="label" flexShrink={1} minWidth={0}><Text {...k.mute} wrap="truncate">{label}</Text></Box> : null}
+          </Box>
+          {cells.map((c, i) => (
+            <Box key={'cell-' + i} flexDirection="row" columnGap={1} width={widths[i]!} flexShrink={0}>
+              <Text {...k.mute}>{c.name}</Text>
+              <Box flexDirection="row">
+                <Text bold {...figureWord(k, c.tone)}>{c.figure}</Text>
+                {c.left ? <Text {...k.mute}>{c.left}</Text> : null}
+              </Box>
+            </Box>
+          ))}
+        </Box>
+        {notes.map((c, i) => <Text key={'note-' + i} {...figureWord(k, c.tone === 'ink' ? 'warn' : c.tone)} wrap="wrap">{c.note}</Text>)}
+      </Box>
+    )
+  })
+  return { node: <Box key="accounts" flexDirection="column" rowGap={0.5} width="100%" minWidth={0}>{nodes}</Box>, rows: height + 1 }
+}
+
+function groupDrawn(el: Els, frame: Frame, view: LimitsView, tile: Tile, saveGroup: LimitGroup | undefined): { node: RenderNode; rows: number } {
+  const { Box, Text } = el
+  const k = lookOf(frame)
+  const L = frame.lang
+  const group = tile.head
+  const several = tile.accounts.length > 1
   const name = nameCells(group, L)
   // The tile's text room: the capsule's, less the tile's own air and edge.
   const room = innerCells(frame) - 4
   const barPx = Math.max(BAR_MIN, Math.min(BAR_MAX, Math.floor((room - name - FIGURE_CELLS - 2) * CELL_PX)))
-  const save = saveLine(view, group, saveGroup, frame.now, L)
-  const account = limitGroupAccount(group, numbered, L)
-  const tag = account.tag ? tagOf(frame, account.tag) : null
+  const save = saveLine(view, tile, saveGroup, frame.now, L)
   const windows = group.items.map((item, i) => windowDrawn(el, frame, group, item, i, name, barPx, room - name - 1))
+  const accounts = several ? accountsDrawn(el, frame, tile, room) : null
   return {
     node: (
       <Box key={'limits-group-' + group.key} flexDirection="column" rowGap={1} width="100%" minWidth={0} paddingX={1.5} paddingY={0.5} {...k.tile}>
         <Box key="head" flexDirection="column" width="100%" minWidth={0}>
           <Box key="name" flexDirection="row" alignItems="center" columnGap={1} width="100%" minWidth={0}>
             <Text color={providerColor(group.type ?? group.provider)}>●</Text>
-            <Box key="title" flexShrink={0}><Text bold {...k.ink}>{limitGroupName(group, numbered)}</Text></Box>
-            {tag ? <Box key="tag" flexShrink={0} alignItems="center">{pic(el, 'in-use-' + group.key, tag.source, account.tag, tag.width, TAG_H)}</Box> : null}
-            {account.label ? <Box key="label" flexShrink={1} minWidth={0}><Text {...k.mute} wrap="truncate">{account.label}</Text></Box> : null}
+            <Box key="title" flexShrink={0}><Text bold {...k.ink}>{tile.name}</Text></Box>
+            {several ? <Box key="count" flexShrink={1} minWidth={0}><Text {...k.mute} wrap="truncate">{t(L, 'limits.accounts', { count: tile.accounts.length })}</Text></Box> : null}
             {save ? <Box key="save" flexShrink={0}><Text color={k.tone('violet')}>{t(L, 'alerts.save')}</Text></Box> : null}
           </Box>
           {save ? <Text key="save" {...k.sub} wrap="wrap">{save}</Text> : null}
         </Box>
         {windows.map(w => w.node)}
+        {accounts ? accounts.node : null}
       </Box>
     ),
-    rows: 1 + (save ? 2 : 0) + windows.reduce((n, w) => n + w.rows + 0.5, 0) + 0.6,
+    rows: 1 + (save ? 2 : 0) + windows.reduce((n, w) => n + w.rows + 0.5, 0) + (accounts ? accounts.rows : 0) + 0.6,
   }
 }
 
@@ -438,22 +480,22 @@ function costDrawn(el: Els, frame: Frame, cost: LimitsView['cost'], items: reado
 
 function limitsDrawn(el: Els, frame: Frame, view: LimitsView, actions: LimitsActions): RenderNode {
   const groups = limitGroups(view.items)
-  const numbered = limitGroupNumbered(groups)
+  const tiles = tilesOf(groups, frame.now)
+  const near = tiles.length ? nearLine(tiles, frame.lang) : null
   const saveGroup = saveGroupOf(groups)
-  const tiles = groups.map(group => groupDrawn(el, frame, view, group, numbered(group), saveGroup))
+  const drawn = tiles.map(tile => groupDrawn(el, frame, view, tile, saveGroup))
   const cost = costDrawn(el, frame, view.cost, view.items, innerCells(frame) - 4)
-  if (cost) tiles.push(cost)
-  const top = topOf(groups)
+  if (cost) drawn.push(cost)
   // Taken generously: a capsule taller than its water would show the page beneath (kit.tsx).
-  const rows = (top ? 4 : 3) + tiles.reduce((n, tile) => n + tile.rows + 0.5, 0) + 2
+  const rows = 5 + drawn.reduce((n, tile) => n + tile.rows + 0.5, 0) + 2
   return capsule(el, frame, {
     key: 'limits',
-    // The light sits behind the dial, amber once a window is past 80%; still, as the pane redraws.
-    sea: { tone: top && limitTone(top.item.percent) !== 'ink' ? 'amber' : 'violet', reach: 100, at: { x: 1.5 * CELL_PX + DIAL_PX / 2, y: ROW_PX * 0.5 + DIAL_PX / 2 } },
+    // The light stays still as the pane redraws and goes amber with the headline.
+    sea: { tone: near && near.tone !== 'ink' ? 'amber' : 'violet', reach: 100, at: { x: 1.5 * CELL_PX + 28, y: ROW_PX * 0.5 + 28 } },
     rows,
     paddingY: 1,
     gap: 1,
-    children: [headDrawn(el, frame, view, groups, numbered, actions), ...tiles.map(tile => tile.node)],
+    children: [headDrawn(el, frame, view, tiles, near, actions), ...drawn.map(tile => tile.node)],
   })
 }
 
@@ -503,33 +545,40 @@ function limitsText(el: Els, frame: Frame, view: LimitsView, actions: LimitsActi
   const L = frame.lang
   const tone = textTone(frame.appearance)
   const groups = limitGroups(view.items)
+  const tiles = tilesOf(groups, frame.now)
   const colorOf = (level: Tonal) => (level === 'warn' ? tone.warn : level === 'bad' ? tone.bad : undefined)
+  const near = tiles.length ? nearLine(tiles, L) : null
   const head = (
     <Box key="limits-head" flexDirection="column" width="100%" minWidth={0}>
       <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
         <Text bold>{t(L, 'limits.title')}</Text>
         {textButton(el, 'limits-close', t(L, 'settings.close'), actions.close, 'x')}
       </Box>
-      <Text dimColor wrap="wrap">{groups.length ? nearLine(view.items, L) : t(L, 'limits.empty')}</Text>
+      <Text color={near ? colorOf(near.tone) : undefined} dimColor={!near || near.tone === 'ink'} wrap="wrap">{near ? near.text : t(L, 'limits.empty')}</Text>
+      {tiles.some(tile => tile.accounts.length > 1) ? (
+        <Box key="limits-bar" flexDirection="row" flexWrap="wrap" columnGap={2}>
+          <Text dimColor>{t(L, 'limits.barShows')}</Text>
+          {textSegmented(el, frame, 'limits-bar', barOptions(L), view.bandAccounts ?? 'total', mode => actions.setBandAccounts?.(mode))}
+        </Box>
+      ) : null}
     </Box>
   )
-  if (!groups.length) return <Box flexDirection="column" rowGap={1} width="100%">{head}{costLines(el, frame, view.cost, view.items)}</Box>
-  const numbered = limitGroupNumbered(groups)
+  if (!tiles.length) return <Box flexDirection="column" rowGap={1} width="100%">{head}{costLines(el, frame, view.cost, view.items)}</Box>
   const saveGroup = saveGroupOf(groups)
-  const name = Math.max(NAME_MIN, ...groups.flatMap(group => group.items.map(item => displayWidth(windowName(item, group, L)))))
+  const name = Math.max(NAME_MIN, ...tiles.flatMap(tile => tile.head.items.map(item => displayWidth(windowName(item, tile.head, L)))))
   return (
     <Box flexDirection="column" rowGap={1} width="100%">
       {head}
-      {groups.map(group => {
-        const save = saveLine(view, group, saveGroup, frame.now, L)
-        const account = limitGroupAccount(group, numbered(group), L)
+      {tiles.map(tile => {
+        const group = tile.head
+        const several = tile.accounts.length > 1
+        const save = saveLine(view, tile, saveGroup, frame.now, L)
         return (
           <Box key={'limit-group-' + group.key} flexDirection="column">
             <Box key="head" flexDirection="row" alignItems="center" columnGap={1} minWidth={0}>
               <Text color={providerColor(group.type ?? group.provider)}>•</Text>
-              <Box key="title" flexShrink={0}><Text bold>{limitGroupName(group, numbered(group))}</Text></Box>
-              {account.tag ? <Box key="tag" flexShrink={0}><Text color={tone.accent}>{'(' + account.tag + ')'}</Text></Box> : null}
-              {account.label ? <Box key="label" flexShrink={1} minWidth={0}><Text dimColor wrap="truncate">{'· ' + account.label}</Text></Box> : null}
+              <Box key="title" flexShrink={0}><Text bold>{tile.name}</Text></Box>
+              {several ? <Box key="count" flexShrink={1} minWidth={0}><Text dimColor wrap="truncate">{'· ' + t(L, 'limits.accounts', { count: tile.accounts.length })}</Text></Box> : null}
               {save ? <Box key="save" flexShrink={0}><Text color={tone.accent}>{t(L, 'alerts.save')}</Text></Box> : null}
             </Box>
             {save ? <Box key="save" paddingLeft={2}><Text dimColor wrap="wrap">{save}</Text></Box> : null}
@@ -542,7 +591,7 @@ function limitsText(el: Els, frame: Frame, view: LimitsView, actions: LimitsActi
               const reset = resetOf(item, frame.now)
               const filled = Math.round((Math.max(0, Math.min(100, item.percent)) / 100) * TEXT_BAR)
               const when = reset.kind === 'ahead'
-                ? t(L, 'limits.resetsOn', { date: resetMoment(reset.at, L) }) + ' · ' + t(L, 'limits.left', { time: timeLeft(reset.at - frame.now, L) })
+                ? t(L, several ? 'limits.nextReset' : 'limits.resetsOn', { date: resetMoment(reset.at, L) }) + ' · ' + t(L, 'limits.left', { time: timeLeft(reset.at - frame.now, L) })
                 : reset.kind === 'passed'
                   ? t(L, 'limits.passed', { date: resetMoment(reset.at, L) }) + ' ' + t(L, 'limits.stale')
                   : t(L, 'limits.noReset')
@@ -569,6 +618,31 @@ function limitsText(el: Els, frame: Frame, view: LimitsView, actions: LimitsActi
                 </Box>
               )
             })}
+            {several ? tile.accounts.map(account => {
+              const { tag, label } = limitGroupAccount(account, true, L)
+              const cells = group.items.map(window => accountCell(account, window, group, frame.now, L))
+              return (
+                <Box key={'account-' + account.key} flexDirection="column" paddingLeft={2}>
+                  <Box key="who" flexDirection="row" columnGap={1} minWidth={0}>
+                    <Box key="title" flexShrink={0}><Text>{limitGroupName(account, true)}</Text></Box>
+                    {tag ? <Box key="tag" flexShrink={0}><Text color={tone.accent}>{'(' + tag + ')'}</Text></Box> : null}
+                    {label ? <Box key="label" flexShrink={1} minWidth={0}><Text dimColor wrap="truncate">{'· ' + label}</Text></Box> : null}
+                  </Box>
+                  <Box key="cells" flexDirection="row" flexWrap="wrap" columnGap={3} paddingLeft={2}>
+                    {cells.map((c, i) => (
+                      <Box key={'cell-' + i} flexDirection="row" columnGap={1}>
+                        <Text dimColor>{c.name}</Text>
+                        <Box flexDirection="row">
+                          <Text bold color={colorOf(c.tone)}>{c.figure}</Text>
+                          {c.left ? <Text dimColor>{c.left}</Text> : null}
+                        </Box>
+                      </Box>
+                    ))}
+                  </Box>
+                  {cells.filter(c => c.note).map((c, i) => <Box key={'note-' + i} paddingLeft={2}><Text color={colorOf(c.tone) ?? tone.warn} wrap="wrap">{c.note}</Text></Box>)}
+                </Box>
+              )
+            }) : null}
           </Box>
         )
       })}
