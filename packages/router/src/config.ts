@@ -607,6 +607,11 @@ export type Config = {
      */
     agentFiles?: boolean;
     /**
+     * Also generate one pinned worker per stored account and model (`<name>-<account id prefix>`).
+     * False removes them and keeps the plain workers and account rotation. Default true.
+     */
+    accountAgents?: boolean;
+    /**
      * Give generated workers only the tools a worker uses (read, edit, run, search, skills) instead of
      * every tool the session has. Each MCP server and plugin otherwise rides along on every worker
      * request (agents.ts). Such a worker cannot drive a browser or a simulator. Default false.
@@ -1176,6 +1181,7 @@ export function validate(c: Config): string[] {
     return true;
   })) errors.push("cli.extraModels must be a list of entries with a non-empty string model, string name, optional string description and positive finite contextWindow");
   if (c.cli.agentFiles !== undefined && typeof c.cli.agentFiles !== "boolean") errors.push("cli.agentFiles must be true or false");
+  if (c.cli.accountAgents !== undefined && typeof c.cli.accountAgents !== "boolean") errors.push("cli.accountAgents must be true or false");
   if (c.cli.limitWorkerTools !== undefined && typeof c.cli.limitWorkerTools !== "boolean") errors.push("cli.limitWorkerTools must be true or false");
   if (c.listen.openaiPort !== undefined && !(c.listen.openaiPort >= 0 && c.listen.openaiPort < 65536)) errors.push("listen.openaiPort out of range");
   if (c.remote !== undefined) {

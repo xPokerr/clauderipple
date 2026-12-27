@@ -732,3 +732,38 @@ test("(p8) a failed rewrite keeps the old worker owned; a failed config-only pas
   assert.ok(fs.existsSync(path.join(dir, `gpt-6-luna-${saved.id.slice(0, 8)}.md`)));
   assert.equal(sync.changed(), false);
 });
+
+test("(p9) accountAgents:false removes only the owned pinned workers, and turning it back on recreates them", t => {
+  const home = tmp(); t.after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+  const dir = path.join(home, "agents");
+  const manifest = path.join(home, "generated-agents.json");
+  const base = cfgWith({ chatgpt: { type: "chatgpt", auth: "own", models: [{ id: "gpt-6.1-sol" }] } });
+  let cfg = base;
+  const sync = new PinnedAgentSync({ config: () => cfg, home, dir, log: { warn: () => {} }, manifestPath: manifest });
+  const saved = saveChatGptAccount(home, { accessToken: "tok", refreshToken: "rt", expiresAt: Date.now() + 3_600_000, accountId: "chatgpt-account" });
+  const pinned = `gpt-6-1-sol-${saved.id.slice(0, 8)}`;
+  const file = path.join(dir, `${pinned}.md`);
+  const plain = path.join(dir, "gpt-6-1-sol.md");
+  sync.regenerate();
+  const before = { pinned: fs.readFileSync(file, "utf8"), plain: fs.readFileSync(plain, "utf8") };
+  fs.writeFileSync(path.join(dir, "mine.md"), "---\nname: mine\nmodel: opus\n---\n");
+
+  cfg = { ...base, cli: { ...base.cli, accountAgents: false } };
+  sync.regenerate();
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(fs.readFileSync(plain, "utf8"), before.plain);
+  assert.ok(fs.existsSync(path.join(dir, "mine.md")));
+  assert.deepEqual(JSON.parse(fs.readFileSync(manifest, "utf8")).agents, ["gpt-6-1-sol"]);
+  assert.deepEqual(generatedAgents(cfg, dir, manifest).map(a => a.name), ["gpt-6-1-sol"]);
+
+  // A person's own file at the freed name survives both settings.
+  const hand = `---\nname: ${pinned}\nmodel: opus\n---\n`;
+  fs.writeFileSync(file, hand);
+  sync.regenerate();
+  cfg = base;
+  sync.regenerate();
+  assert.equal(fs.readFileSync(file, "utf8"), hand);
+  fs.rmSync(file);
+  sync.regenerate();
+  assert.equal(fs.readFileSync(file, "utf8"), before.pinned);
+});

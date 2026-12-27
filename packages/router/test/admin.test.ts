@@ -1767,6 +1767,21 @@ test("PUT /api/config accepts a valid config and saves it atomically", async () 
   });
 });
 
+test("PUT /api/config keeps cli.accountAgents and refuses a non-boolean", async () => {
+  await withAdmin(makeCfg(), async ({ port, configFile }) => {
+    const url = `${base()}:${port}/api/config`;
+    const put = (accountAgents: unknown) => {
+      const next = makeCfg();
+      return fetch(url, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...next, cli: { ...next.cli, accountAgents } }) });
+    };
+    assert.equal((await put(false)).status, 200);
+    assert.equal((JSON.parse(fs.readFileSync(configFile, "utf8")) as Config).cli.accountAgents, false);
+    const bad = await put("no");
+    assert.equal(bad.status, 400);
+    assert.match(await bad.text(), /cli\.accountAgents must be true or false/);
+  });
+});
+
 test("PUT /api/config warns when accepted rules name an ingress-only provider", async () => {
   await withAdmin(makeCfg(), async ({ port }) => {
     const next = makeCfg({

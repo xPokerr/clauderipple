@@ -1992,7 +1992,9 @@ tight, and nothing at 100 or more.
   warning like any other generated-name clash. `storedAccountsFor`
   (`pinned-accounts.ts`) is the one place that maps a provider kind to its store;
   the CLI/Desktop login and the borrowed Codex login are in none of them, so they
-  never get pinned workers. Accounts waiting for a sign-in and **paused**
+  never get pinned workers. `cli.accountAgents: false` generates none for any
+  provider (the sync removes the owned ones; plain workers, rotation and hand-sent
+  pinned model ids are unchanged; absent means true). Accounts waiting for a sign-in and **paused**
   accounts get none either (`pinnableAccountsFor`, which the agent files, the
   dashboard/mod agent options and `storedAccountsSignature` all use): a paused
   account never serves a pinned turn, so its worker would be listed and picked
