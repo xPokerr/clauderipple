@@ -373,9 +373,9 @@ function factsFor(frame: Frame, view: DashboardView, actions: BandActions, room:
 // under the pointer: Handoff, Auto's switch, keep-warm's flame, the agents, settings, and the way out.
 // Pointing at a fact shows what it means in the reason's place.
 // With the `limits` extra on and any window known, a second row under the first (starting where
-// the effort does) gauges the plan windows — Claude's, then every other provider's, by default the
-// account in use of each, or the providers and accounts the owner chose in the dashboard
-// (bandLimits) — and the first row's limit fact steps aside for the route. The row is a button:
+// the effort does) gauges the plan windows — provider totals by default, or the accounts in use,
+// with dashboard choices taking precedence — and the first row's limit fact steps aside for the
+// route. The row is a button:
 // pressed, it opens the limits pane, where every account's windows, their shares and when they reset
 // are spelled out.
 
@@ -590,11 +590,10 @@ function modeDrawn(el: Els, frame: Frame, view: DashboardView): DrawnFact | null
 //
 // The capsule's second row, under the first and starting where the effort does (a SIGNAL_CELLS
 // indent): each plan window as a small gauge — Claude's 5-hour, weekly and per-model weeklies,
-// then every other provider's (GPT, Gemini, Go, …). Of each provider the row shows the account in
-// use, unless the owner chose in the dashboard (bandLimits) to hide the provider, show all its
-// accounts or only some, each then numbered as in the pane. A thinner row than the first (a line of
-// text or so), and a button: pressed, it opens the limits pane, where each window's share and when
-// it resets are readable (2026-10-25: the row has no room to add the reset beside every figure).
+// then every other provider's (GPT, Gemini, Go, …). The row shows provider totals by default or the
+// account in use, unless the dashboard choice overrides it. A thinner row than the first, and a
+// button: pressed, it opens the limits pane, where each window's share and when it resets are
+// readable (2026-10-25: the row has no room to add the reset beside every figure).
 // Widths alone decide, never values: the bar is one width, the figure's slot fits two digits (a spent
 // window's "100%" one more), and only the name takes what it takes (a changing figure never moves a
 // neighbour). Narrow, the later
@@ -764,13 +763,10 @@ function forecastTips(groups: readonly LimitGroup[], numbered: (g: LimitGroup) =
  * provider's whole group, and only then the first group's own scoped windows (Claude's Fable): the
  * first group (Claude's, unless the owner hid Claude) stays to the last, and its Fable outlasts
  * every later provider (the owner, 2026-11-10). Then whatever scoped windows fit again come back
- * into the groups drawn (the first group's first), so the row keeps every window that fits. Which
- * providers and accounts the row shows is the owner's (bandLimits, picked in the dashboard): a
- * provider not named shows only its account in use, unnumbered; a named one shows none of its
- * accounts ('off'), every one the router read ('all') or only the chosen ones ('accounts'), its
- * account in use first and each numbered by its own account number, as the pane does whenever
- * the router read more than one; a lone account past the first still reads "GPT 2", never a bare
- * "GPT" (bandLimitGroups, bandLimitNumbered). The limits pane lists every account whatever the choice.
+ * into the groups drawn (the first group's first), so the row keeps every window that fits. A
+ * provider not named in bandLimits shows its total or its account in use, numbered when several
+ * were read. Dashboard choices can hide a provider or show all or selected accounts, in-use first
+ * (bandLimitGroups, bandLimitNumbered). The pane lists every account whatever the choice.
  * `onPress`: the row is a button (the limits pane); pressed it says so in the tip place, and each
  * window's own tip (its name and reset) gives way to that one.
  */
@@ -844,11 +840,11 @@ function limitsRowDrawn(el: Els, frame: Frame, view: DashboardView, budget: numb
 function limitsRowPlan(frame: Frame, view: DashboardView, budget: number, pressable: boolean) {
   const items = view.limits ?? []
   if (!items.length || !view.extras.includes('limits')) return null
-  // The providers and accounts the owner chose, by default one account each, the one in use.
+  // Dashboard choices take precedence over the total or account-in-use mode.
   const full = limitGroups(items)
-  const all = bandLimitGroups(full, view.bandLimits)
+  const all = bandLimitGroups(full, view.bandLimits, view.bandAccounts, frame.now)
   // Numbering follows the whole set of accounts a provider has, decided before any narrowing.
-  const numbered = bandLimitNumbered(full, all, view.bandLimits)
+  const numbered = bandLimitNumbered(full, view.bandLimits)
   // Save mode's word sat beside the first row's limit; with this row drawn it follows Claude's
   // windows, once however many Claude accounts the row shows.
   const save = !!view.limit?.save

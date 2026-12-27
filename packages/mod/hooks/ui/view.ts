@@ -90,6 +90,8 @@ export type DashboardView = {
   limits?: LimitItem[]
   /** Which providers and accounts the second row draws (Settings.bandLimits); absent or [] is the default row. */
   bandLimits?: readonly BandLimit[]
+  /** How the row reads a provider with several accounts (Settings.bandAccounts); absent is 'total'. */
+  bandAccounts?: BandAccounts
   /**
    * The router's Claude plan providers by config name, as the mod has read them (register.tsx
    * limitsClaude): kept after `limits` stops listing one, so a bandLimits choice for it still reads as
@@ -288,10 +290,15 @@ export type LimitsView = {
   cost?: { today?: CostSummary; week?: CostSummary }
   /** Save mode holds Auto down until then (epoch ms); absent while it is off. */
   saveUntil?: number
+  /** The band's switch between totals and the account in use; absent is 'total'. */
+  bandAccounts?: BandAccounts
 }
+
+export type BandAccounts = 'total' | 'active'
 
 export type LimitsActions = {
   close: () => void
+  setBandAccounts?: (mode: BandAccounts) => void
 }
 
 // ---- Helpers register.tsx and the drawings share ----------------------------------------------
@@ -606,7 +613,7 @@ export function limitItemName(item: Pick<LimitItem, 'kind' | 'label' | 'windowMi
  * One limits group as the row heads it: a provider's own, or one of its accounts ("GPT", "GPT 1", …),
  * with the account's owner id, label and in-use mark when the router gave them.
  */
-export type LimitGroup = { key: string; provider: string; type?: string; title?: string; account: number; accountId?: string; accountAliases?: string[]; accountLabel?: string; inUse?: true; items: LimitItem[] }
+export type LimitGroup = { key: string; provider: string; type?: string; title?: string; account: number; accountId?: string; accountAliases?: string[]; accountLabel?: string; inUse?: true; accounts?: number; items: LimitItem[] }
 
 /** Whether a group is Claude's own plan. */
 const isClaude = (g: Pick<LimitGroup, 'provider' | 'type'>): boolean => g.type === 'anthropic' || g.provider === 'claude'
@@ -658,13 +665,35 @@ function bandChoices(choices: readonly BandLimit[]): Map<string, BandLimit> {
   return out
 }
 
+/** Which window of an account an item is, to match it across a provider's accounts. */
+export function limitWindowKey(item: Pick<LimitItem, 'kind' | 'label' | 'windowMinutes'>): string {
+  return item.kind === 'five_hour' || item.kind === 'seven_day' ? item.kind : item.kind + '|' + item.label + '|' + (item.windowMinutes ?? '')
+}
+
+/**
+ * A provider's accounts as one group, `accounts` their number: each window the mean share of the
+ * accounts that have it (plans are taken as equal in size, the router sends no size), with the
+ * soonest reset still ahead, when some room comes back. No pace forecast: when one account runs
+ * out the router moves to the next, so no single account's forecast is the total's.
+ */
+export function totalLimitGroup(accounts: readonly LimitGroup[], now: number): LimitGroup {
+  const windows = new Map<string, LimitItem[]>()
+  for (const item of accounts.flatMap(g => g.items)) windows.set(limitWindowKey(item), [...(windows.get(limitWindowKey(item)) ?? []), item])
+  const items = [...windows.values()].map(same => {
+    const { accountId, accountAliases, accountLabel, inUse, resetsAt, exhaustsAt, projectedPercent, ...shared } = same[0]!
+    const resets = same.flatMap(item => (item.resetsAt ? [item.resetsAt] : [])).sort((a, b) => Date.parse(a) - Date.parse(b))
+    const next = resets.find(at => Date.parse(at) > now) ?? resets[0]
+    return { ...shared, account: 0, percent: Math.round(same.reduce((n, item) => n + item.percent, 0) / same.length), ...(next ? { resetsAt: next } : {}) }
+  })
+  const { provider, type, title } = accounts[0]!
+  return { key: provider + '#total', provider, ...(type ? { type } : {}), ...(title ? { title } : {}), account: 0, accounts: accounts.length, items }
+}
+
 /**
  * The groups the band's limits row draws. A provider `choices` (Settings.bandLimits, picked in the
- * dashboard) does not name keeps one account: the one the router serves new turns with (the first
- * when none is marked: an older router, or the in-use account's usage not known yet), so the narrow
- * row reads one "Claude", one "GPT", one "Gemini"; the pane lists them all. Until 2026-11-05 only
- * Claude was narrowed: a second Gemini account in use left the row showing the first, spent one,
- * because the narrow row dropped later accounts first.
+ * dashboard) does not name draws one group: with several accounts their total (`accounts`
+ * 'total', totalLimitGroup), or ('active') the one the router serves new turns with (the first
+ * when none is marked: an older router, or the in-use account's usage not known yet).
  * A provider it names (2026-11-19) shows nothing ('off'), every account the router answered for
  * ('all'), or only the accounts whose owner id is listed ('accounts'). A listed account the router
  * did not answer for (paused, not read yet, removed) is never stood in for by another account's
@@ -672,22 +701,19 @@ function bandChoices(choices: readonly BandLimit[]): Map<string, BandLimit> {
  * account in use comes first and the rest keep their order, so the narrow row, which drops a
  * provider's later accounts first, keeps the one spending. Providers keep their order.
  */
-export function bandLimitGroups(groups: readonly LimitGroup[], choices: readonly BandLimit[] = []): LimitGroup[] {
+export function bandLimitGroups(groups: readonly LimitGroup[], choices: readonly BandLimit[] = [], accounts: BandAccounts = 'total', now = 0): LimitGroup[] {
   const chosen = bandChoices(choices)
-  const kept = new Map<string, LimitGroup>()
-  for (const g of groups) {
-    if (chosen.has(g.provider)) continue
-    const held = kept.get(g.provider)
-    if (!held || (g.inUse && !held.inUse)) kept.set(g.provider, g)
-  }
-  const shown = (g: LimitGroup): boolean => {
+  const seen = new Set<string>()
+  const drawn = groups.flatMap(g => {
     const choice = chosen.get(g.provider)
-    if (!choice) return kept.get(g.provider) === g
-    if (choice.show === 'off') return false
     // By its owner id or one it answers to: Claude's login row stands for the stored copies of it the router hides.
-    return choice.show === 'all' || (choice.show === 'accounts' && [g.accountId, ...(g.accountAliases ?? [])].some(id => id !== undefined && choice.accounts.includes(id)))
-  }
-  const drawn = groups.filter(shown)
+    if (choice) return choice.show === 'all' || (choice.show === 'accounts' && [g.accountId, ...(g.accountAliases ?? [])].some(id => id !== undefined && choice.accounts.includes(id))) ? [g] : []
+    if (seen.has(g.provider)) return []
+    seen.add(g.provider)
+    const mine = groups.filter(o => o.provider === g.provider)
+    if (accounts === 'total' && mine.length > 1) return [totalLimitGroup(mine, now)]
+    return [mine.find(o => o.inUse) ?? mine[0]!]
+  })
   // A named provider's accounts together, at the place of its first, the one in use leading.
   const out: LimitGroup[] = []
   for (const g of drawn) {
@@ -701,20 +727,18 @@ export function bandLimitGroups(groups: readonly LimitGroup[], choices: readonly
 }
 
 /**
- * Which of the band's groups carry their account's number. A provider `choices` does not name reads
- * as the band always has: by limitGroupNumbered on the band's own groups, one account and so
- * unnumbered. A provider shown 'all' or by chosen accounts numbers its accounts as the pane does
- * (the router's index + 1) when the router answered more than one account for it (`full`, before any
- * choice), when the account is not the router's first, or when the choice lists more than one: a
- * chosen account then never reads as a bare "GPT" another could be taken for.
+ * Which of the band's groups carry their account's number. A provider with more than one account in
+ * `full` (all the router answered, before any choice) numbers them as the pane does (the router's
+ * index + 1), so the account in use reads "GPT 2", never a bare "GPT"; a total reads "GPT ×2"
+ * instead (limitGroupName). A chosen account is numbered too when it is not the router's first, or
+ * when the choice lists more than one.
  */
-export function bandLimitNumbered(full: readonly LimitGroup[], band: readonly LimitGroup[], choices: readonly BandLimit[] = []): (group: LimitGroup) => boolean {
+export function bandLimitNumbered(full: readonly LimitGroup[], choices: readonly BandLimit[] = []): (group: LimitGroup) => boolean {
   const chosen = bandChoices(choices)
-  const plain = limitGroupNumbered(band)
   const several = limitGroupNumbered(full)
   return group => {
     const choice = chosen.get(group.provider)
-    if (!choice || choice.show === 'off') return plain(group)
+    if (!choice || choice.show === 'off') return several(group)
     return several(group) || group.account > 0 || (choice.show === 'accounts' && choice.accounts.length > 1)
   }
 }
@@ -845,8 +869,9 @@ export function providerDisplayName(provider: string, items: readonly LimitItem[
 }
 
 /** A group's head: "Claude", "GPT", "Gemini", or its config name; "GPT 1"/"GPT 2" when numbered. */
-export function limitGroupName(group: Pick<LimitGroup, 'provider' | 'type' | 'title' | 'account'>, numbered: boolean): string {
+export function limitGroupName(group: Pick<LimitGroup, 'provider' | 'type' | 'title' | 'account' | 'accounts'>, numbered: boolean): string {
   const title = displayText(groupTitle(group), DISPLAY.name)
+  if (group.accounts) return title + ' ×' + group.accounts
   return numbered ? title + ' ' + (group.account + 1) : title
 }
 

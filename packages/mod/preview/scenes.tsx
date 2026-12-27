@@ -336,7 +336,20 @@ const CONTEXT: SessionContextBreakdown = (() => {
 })()
 const CONTEXT_VIEW: ContextView = { breakdown: CONTEXT, basis: 'summary', busy: false, precise: true, open: [], place: { cwd: '/work', home: '/home/me' } }
 
+/** Several ChatGPT accounts beside a one-account provider (2026-12-27): the total and the account in use. */
+const MULTI: LimitItem[] = (() => {
+  const at = (h: number) => new Date(NOW + h * 3_600_000).toISOString()
+  const cmd = (kind: LimitItem['kind'], windowMinutes: number, percent: number, hours: number, out?: number): LimitItem => ({ provider: 'command-code', type: 'command-code', title: 'Command', account: 0, kind, label: '', windowMinutes, percent, resetsAt: at(hours), ...(out ? { exhaustsAt: NOW + out * 3_600_000 } : {}) })
+  const gpt = (account: number, label: string, weekly: number): LimitItem[] => [['five_hour', 300, 0, 4.97], ['seven_day', 10080, weekly, 162]].map(([kind, windowMinutes, percent, hours]) => ({ provider: 'chatgpt', type: 'chatgpt', title: 'GPT', account, accountLabel: label, ...(account === 0 ? { inUse: true as const } : {}), kind: kind as LimitItem['kind'], label: '', windowMinutes: windowMinutes as number, percent: percent as number, resetsAt: at(hours as number) }))
+  return [cmd('five_hour', 300, 0, 3.85), cmd('seven_day', 10080, 82, 52, 26), cmd('window', 44640, 91, 458, 28), ...gpt(0, 'first.account', 16), ...gpt(1, 'second.account', 16), ...gpt(2, 'third.account', 16), ...gpt(3, 'fourth.account', 7)]
+})()
+
 const SCENES: Scene[] = [
+  { name: 'multi-band-total', draw: (el, f) => site(el, f, { ...DASH, extras: ['context', 'limits'], limits: MULTI }) },
+  { name: 'multi-band-active', draw: (el, f) => site(el, f, { ...DASH, extras: ['context', 'limits'], limits: MULTI, bandAccounts: 'active' }) },
+  { name: 'multi-pane', columns: 100, draw: (el, f) => renderLimits(el, f, { items: MULTI }, noop) },
+  { name: 'multi-pane-narrow', columns: PANE_NARROW, draw: (el, f) => renderLimits(el, f, { items: MULTI }, noop) },
+  { name: 'flat-multi-pane', columns: 100, skin: 'flat', draw: (el, f) => renderLimits(el, f, { items: MULTI }, noop) },
   // The Context pane the band's context chip opens (2026-10-24): an estimate, a precise count under
   // way with a section opened, a narrow pane, the flat skin, and nothing to show yet.
   { name: 'context', columns: PANE, draw: (el, f) => renderContext(el, f, CONTEXT_VIEW, noop) },
