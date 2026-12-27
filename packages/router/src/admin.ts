@@ -66,7 +66,7 @@ export { effortLevels } from "./targets.ts";
 import { redactErrorText, redactTokenLike } from "./redact.ts";
 import { CHATGPT_FALLBACK_MODELS } from "./providers/chatgpt/catalog.ts";
 import { contextWindowSnapshot, syncContextWindows } from "./context-windows.ts";
-import { measureModel, ollamaApiBase, ollamaModelFacts, refusedByPlan, type Measured, type WireCandidate } from "./capabilities.ts";
+import { KNOWN_EFFORTS, measureModel, ollamaApiBase, ollamaModelFacts, refusedByPlan, type Measured, type WireCandidate } from "./capabilities.ts";
 import { catalogEntry, catalogueWindow } from "./catalog.ts";
 import { ModelScoreCatalog, buildModelScores } from "./model-scores.ts";
 import { setAaPriceDataset } from "./prices.ts";
@@ -1762,22 +1762,36 @@ function errorText(error: unknown): string {
 
 function parsedModels(value: unknown): ModelEntry[] {
   const data = value && typeof value === "object" && Array.isArray((value as { data?: unknown }).data) ? (value as { data: unknown[] }).data : [];
-  return data.flatMap((item) => {
-    if (!item || typeof item !== "object") return [];
-    const r = item as { id?: unknown; name?: unknown; supported_parameters?: unknown; context_length?: unknown };
-    if (typeof r.id !== "string") return [];
-    const supported = Array.isArray(r.supported_parameters) && r.supported_parameters.every((value) => typeof value === "string")
-      ? r.supported_parameters as string[]
-      : undefined;
+  type Listed = { id?: unknown; name?: unknown; owned_by?: unknown; supported_parameters?: unknown; reasoning_levels?: unknown; context_length?: unknown; input_token_limit?: unknown };
+  const entries = data.filter((item): item is Listed => !!item && typeof item === "object");
+  const strings = (list: unknown): string[] | undefined => Array.isArray(list) && list.every((value) => typeof value === "string") ? list as string[] : undefined;
+  const positive = (n: unknown): number | undefined => typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined;
+  return entries.flatMap((r) => {
+    const id = r.id;
+    if (typeof id !== "string") return [];
+    const supported = strings(r.supported_parameters);
+    let stated = strings(r.reasoning_levels);
+    let limit = positive(r.input_token_limit);
+    // InferHub's bare aliases ("minimax-m4") state nothing: each is one pool over the `<owner>/<id>`
+    // rows (its docs), so it takes what those rows agree on.
+    if (r.owned_by === "alias") {
+      const pool = entries.filter((s) => s.owned_by !== "alias" && s.id === `${String(s.owned_by)}/${id}`);
+      const ladders = new Set(pool.map((s) => JSON.stringify(strings(s.reasoning_levels))));
+      if (ladders.size === 1) stated ??= strings(pool[0]!.reasoning_levels);
+      const limits = pool.map((s) => positive(s.input_token_limit));
+      if (limits.length && limits.every((n) => n !== undefined)) limit ??= Math.min(...limits as number[]);
+    }
+    // A stated ladder is the model's own answer, empty included; `supported_parameters` is a guess.
+    const effortLevels = stated
+      ? stated.filter((level) => KNOWN_EFFORTS.includes(level))
+      : supported ? (supported.includes("reasoning_effort") ? ["low", "medium", "high"] : []) : undefined;
     // OpenRouter and several other OpenAI-compatible vendors report each model's real context
     // window here. Taking it means a routed model gets its own window without anyone typing it.
-    const contextWindow = typeof r.context_length === "number" && Number.isFinite(r.context_length) && r.context_length > 0
-      ? Math.floor(r.context_length)
-      : undefined;
+    const contextWindow = positive(r.context_length) ?? limit;
     return [{
-      id: r.id,
+      id,
       ...(typeof r.name === "string" ? { name: r.name } : {}),
-      ...(supported ? { effortLevels: supported.includes("reasoning_effort") ? ["low", "medium", "high"] : [] } : {}),
+      ...(effortLevels ? { effortLevels } : {}),
       ...(contextWindow ? { contextWindow } : {}),
     }];
   });
