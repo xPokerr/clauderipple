@@ -3831,7 +3831,7 @@ function accountPolicySection(name, provider) {
   };
   const label = (id, key) => el("label", { class: "cell-label", for: id, text: t(key) });
 
-  const auto = el("input", { type: "checkbox", id: "policy-auto", role: "switch", checked: policy.autoSwitch !== false });
+  const auto = el("input", { type: "checkbox", id: "policy-auto", role: "switch", "aria-describedby": "policy-auto-help", checked: policy.autoSwitch !== false });
   const priority = el("select", { id: "policy-priority" }, [selectOption("order", t("providers.policyOrder")), selectOption("most-remaining", t("providers.policyMostRemaining")), selectOption("reset-soonest", t("providers.policyResetSoonest"))]);
   priority.value = policy.priority || "order";
   const fields = [];
@@ -3865,7 +3865,7 @@ function accountPolicySection(name, provider) {
   sync();
 
   return section(t("providers.policyTitle"), [
-    cell(label("policy-auto", "providers.policyAutoSwitch"), el("label", { class: "switch" }, [auto, el("span")])),
+    cell(label("policy-auto", "providers.policyAutoSwitch"), el("label", { class: "switch" }, [auto, el("span")]), [el("span", { class: "cell-sub", id: "policy-auto-help", text: t("providers.policyAutoHelp") })]),
     cell(label("policy-priority", "providers.policyNext"), priority),
     ...reserveRows,
   ], t("providers.policyHelp"));
