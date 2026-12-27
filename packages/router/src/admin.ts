@@ -7,7 +7,8 @@
 //   POST /api/chatgpt-login  begin ChatGPT browser login (adds an account) without holding the request open
 //   GET  /api/chatgpt-login  ChatGPT browser login state and credential status
 //   GET  /api/chatgpt-accounts?provider=   signed-in ChatGPT accounts, rotation state, quota (no tokens)
-//   PATCH/DELETE /api/chatgpt-accounts/:id rename, pause/resume, usage cap (1-99, null clears), clear a cooldown; remove
+//   PATCH/DELETE /api/chatgpt-accounts/:id rename, pause/resume, usage cap (1-99, null clears), clear a cooldown, move: "up"|"down"; remove
+//   PATCH/DELETE /api/claude-accounts/:id rename, pause/resume, prefer, clear a cooldown, move: "up"|"down"; remove
 //   POST /api/google-login   begin a Google (Antigravity) browser sign-in; GET polls the state
 //   POST /api/google-login/code  paste the code when no loopback callback could be used
 //   GET  /api/google-accounts?provider=   signed-in Google accounts, rotation state (no tokens)
@@ -84,9 +85,9 @@ import { desktopClaudeCodeDirs } from "../../cli/src/claude-auth.ts";
 import { statusModEnabled, syncModelSlots } from "../../cli/src/settings.ts";
 import { ClaudeOAuthSession, type ClaudeOAuthState } from "./providers/claude-oauth.ts";
 import { readClaudeAuthFile } from "./providers/anthropic-token-file.ts";
-import { isCurrentClaudeAccountPaused, listClaudeAccounts, listClaudeAccountsWithSubject, removeClaudeAccount, updateClaudeAccount, setCurrentClaudeAccountPaused, setPreferredClaudeAccount } from "./providers/anthropic-accounts.ts";
+import { isCurrentClaudeAccountPaused, listClaudeAccounts, listClaudeAccountsWithSubject, moveClaudeAccount, removeClaudeAccount, updateClaudeAccount, setCurrentClaudeAccountPaused, setPreferredClaudeAccount } from "./providers/anthropic-accounts.ts";
 import { pinnableAccountsFor, storedAccountsFor } from "./pinned-accounts.ts";
-import { CODEX_LOGIN_ID, readChatGptAccounts, removeChatGptAccount, summarize as summarizeChatGptAccount, updateChatGptAccount, validUsageCap } from "./providers/chatgpt/accounts.ts";
+import { CODEX_LOGIN_ID, readChatGptAccounts, moveChatGptAccount, removeChatGptAccount, summarize as summarizeChatGptAccount, updateChatGptAccount, validUsageCap } from "./providers/chatgpt/accounts.ts";
 import { exhaustedForMs, IMAGE_ASPECTS, IMAGE_BACKGROUNDS, IMAGE_FORMATS, type ChatGptAccountStatus, type ImageRequest, type ImageResult } from "./providers/chatgpt/index.ts";
 import type { GoogleAccountStatus } from "./providers/google/index.ts";
 import { googleWindowsFromGroups, type QuotaGroup } from "./providers/google/usage.ts";
@@ -3393,27 +3394,32 @@ export function startAdmin(deps: AdminDeps): Promise<{ port: number; close(): vo
           sendJson(res, 200, { ok: true });
           return;
         }
-        let change: { label?: unknown; paused?: unknown; preferred?: unknown; clearCooldown?: unknown; usageCap?: unknown };
+        let change: { label?: unknown; paused?: unknown; preferred?: unknown; clearCooldown?: unknown; usageCap?: unknown; move?: unknown };
         try {
           change = JSON.parse((await readBody(req)).toString("utf8")) as typeof change;
         } catch {
           sendJson(res, 400, { error: "invalid JSON" });
           return;
         }
-        if (!change || (change.label !== undefined && (typeof change.label !== "string" || !change.label.trim())) || (change.paused !== undefined && typeof change.paused !== "boolean") || (change.preferred !== undefined && typeof change.preferred !== "boolean") || (change.clearCooldown !== undefined && change.clearCooldown !== true) || (change.usageCap !== undefined && change.usageCap !== null && !validUsageCap(change.usageCap))) {
-          sendJson(res, 400, { error: "expected {label?: non-empty string, paused?: boolean, preferred?: boolean, clearCooldown?: true, usageCap?: whole percent 1-99, or null for no cap}" });
+        if (!change || (change.label !== undefined && (typeof change.label !== "string" || !change.label.trim())) || (change.paused !== undefined && typeof change.paused !== "boolean") || (change.preferred !== undefined && typeof change.preferred !== "boolean") || (change.clearCooldown !== undefined && change.clearCooldown !== true) || (change.usageCap !== undefined && change.usageCap !== null && !validUsageCap(change.usageCap)) || (change.move !== undefined && change.move !== "up" && change.move !== "down")) {
+          sendJson(res, 400, { error: "expected {label?: non-empty string, paused?: boolean, preferred?: boolean, clearCooldown?: true, usageCap?: whole percent 1-99, or null for no cap, move?: \"up\"|\"down\"}" });
           return;
         }
         if (id !== "codex" && !readChatGptAccounts(homeDir()).some((account) => account.id === id)) {
           sendJson(res, 404, { error: "ChatGPT account not found" });
           return;
         }
-        if (change.label !== undefined || change.paused !== undefined || change.preferred !== undefined || change.usageCap !== undefined) {
+        const updates = change.label !== undefined || change.paused !== undefined || change.preferred !== undefined || change.usageCap !== undefined;
+        if (updates || change.move !== undefined) {
           if (id === "codex") {
-            sendJson(res, 409, { error: "the Codex CLI's login cannot be renamed, paused or given a usage cap here" });
+            sendJson(res, 409, { error: "the Codex CLI's login cannot be renamed, paused, moved or given a usage cap here" });
             return;
           }
-          if (!updateChatGptAccount(homeDir(), id, { ...(typeof change.label === "string" ? { label: change.label } : {}), ...(typeof change.paused === "boolean" ? { paused: change.paused } : {}), ...(typeof change.preferred === "boolean" ? { preferred: change.preferred } : {}), ...(change.usageCap !== undefined ? { usageCap: change.usageCap as number | null } : {}) })) {
+          if (updates && !updateChatGptAccount(homeDir(), id, { ...(typeof change.label === "string" ? { label: change.label } : {}), ...(typeof change.paused === "boolean" ? { paused: change.paused } : {}), ...(typeof change.preferred === "boolean" ? { preferred: change.preferred } : {}), ...(change.usageCap !== undefined ? { usageCap: change.usageCap as number | null } : {}) })) {
+            sendJson(res, 404, { error: "ChatGPT account not found" });
+            return;
+          }
+          if (change.move !== undefined && !moveChatGptAccount(homeDir(), id, change.move as "up" | "down")) {
             sendJson(res, 404, { error: "ChatGPT account not found" });
             return;
           }
@@ -3560,22 +3566,24 @@ export function startAdmin(deps: AdminDeps): Promise<{ port: number; close(): vo
           sendJson(res, 200, { ok: true });
           return;
         }
-        let change: { label?: unknown; paused?: unknown; preferred?: unknown; clearCooldown?: unknown };
+        let change: { label?: unknown; paused?: unknown; preferred?: unknown; clearCooldown?: unknown; move?: unknown };
         try {
           change = JSON.parse((await readBody(req)).toString("utf8")) as typeof change;
         } catch {
           sendJson(res, 400, { error: "invalid JSON" });
           return;
         }
-        if (!change || (change.label !== undefined && (typeof change.label !== "string" || !change.label.trim())) || (change.paused !== undefined && typeof change.paused !== "boolean") || (change.preferred !== undefined && typeof change.preferred !== "boolean") || (change.clearCooldown !== undefined && change.clearCooldown !== true)) {
-          sendJson(res, 400, { error: "expected {label?: non-empty string, paused?: boolean, preferred?: boolean, clearCooldown?: true}" });
+        if (!change || (change.label !== undefined && (typeof change.label !== "string" || !change.label.trim())) || (change.paused !== undefined && typeof change.paused !== "boolean") || (change.preferred !== undefined && typeof change.preferred !== "boolean") || (change.clearCooldown !== undefined && change.clearCooldown !== true) || (change.move !== undefined && change.move !== "up" && change.move !== "down")) {
+          sendJson(res, 400, { error: "expected {label?: non-empty string, paused?: boolean, preferred?: boolean, clearCooldown?: true, move?: \"up\"|\"down\"}" });
           return;
         }
-        if (!updateClaudeAccount(homeDir(), id, {
+        // A move on its own rewrites nothing but the order, so it must not go through the update.
+        const updates = change.move === undefined || change.label !== undefined || change.paused !== undefined || change.preferred !== undefined;
+        if ((updates && !updateClaudeAccount(homeDir(), id, {
           ...(typeof change.label === "string" ? { label: change.label } : {}),
           ...(typeof change.paused === "boolean" ? { paused: change.paused } : {}),
           ...(typeof change.preferred === "boolean" ? { preferred: change.preferred } : {}),
-        })) {
+        })) || (change.move !== undefined && !moveClaudeAccount(homeDir(), id, change.move as "up" | "down"))) {
           sendJson(res, 404, { error: "Claude account not found" });
           return;
         }
