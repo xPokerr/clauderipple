@@ -4,12 +4,37 @@
 
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
-import { lockSync } from "proper-lockfile";
+import type { lockSync as LockSync } from "proper-lockfile";
 
 const LOCK_STALE_MS = 30_000;
 const LOCK_WAIT_MS = 100;
 const LOCK_TIMEOUT_MS = 2_000;
+
+/**
+ * proper-lockfile's own protocol (a `<file>.lock` directory, stale by age), for a checkout without
+ * node_modules (scripts/import-dsh.ts). Either side sees the other's lock.
+ */
+function mkdirLock(file: string): () => void {
+  const dir = `${file}.lock`;
+  try {
+    fs.mkdirSync(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if (Date.now() - fs.statSync(dir).mtimeMs < LOCK_STALE_MS) throw Object.assign(new Error("lock is held"), { code: "ELOCKED" });
+    fs.rmdirSync(dir);
+    fs.mkdirSync(dir);
+  }
+  return () => fs.rmdirSync(dir);
+}
+
+let lockSync: typeof LockSync = mkdirLock;
+try {
+  ({ lockSync } = createRequire(import.meta.url)("proper-lockfile") as { lockSync: typeof LockSync });
+} catch (error) {
+  if ((error as NodeJS.ErrnoException).code !== "MODULE_NOT_FOUND") throw error;
+}
 
 /**
  * Whether taking the lock failed only because another writer holds it or is letting it go. On

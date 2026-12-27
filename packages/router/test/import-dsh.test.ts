@@ -1,18 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
-import vm from "node:vm";
 import { startAdmin } from "../src/admin.ts";
 import { ConfigStore } from "../src/config.ts";
 import { Logger } from "../src/log.ts";
 import { ChatGptAccountPool, readChatGptAccounts, removeChatGptAccount, saveChatGptAccount, updateChatGptAccount } from "../src/providers/chatgpt/accounts.ts";
 import { RequestLog } from "../src/requestlog.ts";
-import { CHATGPT_MODELS, main } from "../../../scripts/import-dsh.ts";
+import { main } from "../../../scripts/import-dsh.ts";
 
 const HOUR = 3600_000;
 const KEY = "sk-SECRETKEY";
+// The command needs macOS's launchd and Ruby.
+const mac = { skip: process.platform !== "darwin" };
 
 function jwt(email: string, serial: string): string {
   const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
@@ -76,7 +78,7 @@ async function withHome(providers: Record<string, unknown>, fn: (ctx: Ctx) => Pr
   }
 }
 
-test("setup imports without refresh tokens, adds providers as the dashboard does, installs the agent", async () => {
+test("setup imports without refresh tokens, adds providers as the dashboard does, installs the agent", mac, async () => {
   await withHome({}, async ({ home, dsh, agents, calls, config, run }) => {
     const later = Date.now() + 5 * HOUR;
     writeDsh(dsh, [{ n: 1 }, { n: 2 }, { n: 3, expires: Date.now() - 1 }, { n: 4, valid: false }], { active: 2, route: { n: 2, expires: later, serial: "route" } });
@@ -93,7 +95,11 @@ test("setup imports without refresh tokens, adds providers as the dashboard does
     assert.equal(saved.providers["magpie-local"].headers.authorization, `Bearer ${KEY}`);
     assert.deepEqual(saved.providers.inferhub.caps, { effortLevels: [], reasoning: "none" });
     assert.deepEqual(saved.providers["magpie-local"].models[0].effortLevels, []);
-    assert.equal(saved.cli.extraModels.length, CHATGPT_MODELS.length + 5);
+    assert.equal(saved.cli.extraModels.length, 12 + 5);
+    const gpt = Object.fromEntries(saved.providers.chatgpt.models.map((m: any) => [m.id, m]));
+    assert.deepEqual([gpt["gpt-6.2-sol"].contextWindow, gpt["gpt-6.1-sol"].contextWindow, gpt["gpt-5.5"].contextWindow], [950_000, 475_000, 258_400]);
+    assert.deepEqual(gpt["gpt-5.5"].effortLevels, ["low", "medium", "high", "xhigh"]);
+    assert.equal(gpt["gpt-6.3-astra"].effortLevels.at(-1), "max");
     assert.equal(saved.cli.extraModels.find((m: any) => m.model === "minimax-m4").contextWindow, 1_000_000);
 
     const plist = fs.readFileSync(path.join(agents, "com.clauderipple.dsh-sync.plist"), "utf8");
@@ -104,7 +110,7 @@ test("setup imports without refresh tokens, adds providers as the dashboard does
   });
 });
 
-test("a second run changes nothing, --sync is silent, and existing providers stay untouched", async () => {
+test("a second run changes nothing, --sync is silent, and existing providers stay untouched", mac, async () => {
   const mine = { type: "openai-compatible", url: "http://127.0.0.1:1/v1", preset: "inferhub", models: [{ id: "x", name: "x" }] };
   await withHome({ "my-hub": mine }, async ({ home, dsh, output, config, run }) => {
     writeDsh(dsh, [{ n: 1 }]);
@@ -129,7 +135,7 @@ test("a second run changes nothing, --sync is silent, and existing providers sta
   });
 });
 
-test("--sync revives an expired account and does not re-add a removed one", async () => {
+test("--sync revives an expired account and does not re-add a removed one", mac, async () => {
   await withHome({}, async ({ home, dsh, run }) => {
     writeDsh(dsh, [{ n: 1 }, { n: 2 }]);
     await run("--sync");
@@ -147,7 +153,7 @@ test("--sync revives an expired account and does not re-add a removed one", asyn
   });
 });
 
-test("--take-over imports refresh tokens after stopping the sync; an own login is left alone", async () => {
+test("--take-over imports refresh tokens after stopping the sync; an own login is left alone", mac, async () => {
   await withHome({}, async ({ home, dsh, calls, output, run }) => {
     saveChatGptAccount(home, { accessToken: jwt("u2@example.test", "own"), refreshToken: "rt-SECRET-own", accountId: accountId(2), expiresAt: Date.now() + HOUR });
     writeDsh(dsh, [{ n: 1, expires: Date.now() - 1 }, { n: 2, expires: Date.now() + 9 * HOUR }]);
@@ -161,7 +167,7 @@ test("--take-over imports refresh tokens after stopping the sync; an own login i
   });
 });
 
-test("--dry-run changes nothing", async () => {
+test("--dry-run changes nothing", mac, async () => {
   await withHome({}, async ({ home, dsh, agents, calls, output, config, run }) => {
     writeDsh(dsh, [{ n: 1 }]);
     assert.equal(await run("--dry-run"), 0);
@@ -173,7 +179,7 @@ test("--dry-run changes nothing", async () => {
   });
 });
 
-test("malformed input and a silent router stop before any change, leaking nothing", async () => {
+test("malformed input and a silent router stop before any change, leaking nothing", mac, async () => {
   await withHome({}, async ({ home, dsh, output, run }) => {
     fs.writeFileSync(path.join(dsh, ".credentials.yaml"), `refs:\n  INFERHUB_API_KEY: ${KEY}\n  bad: [${KEY}\n`);
     assert.equal(await run(), 1);
@@ -188,7 +194,26 @@ test("malformed input and a silent router stop before any change, leaking nothin
   });
 });
 
-test("the ChatGPT models are the dashboard's defaults", () => {
-  const source = fs.readFileSync(new URL("../../ui/presets-fallback.js", import.meta.url), "utf8");
-  assert.equal(JSON.stringify(vm.runInNewContext(`${source}\nCHATGPT_MODELS`, {})), JSON.stringify(CHATGPT_MODELS));
+test("loads, reads real YAML and writes an account with no node_modules at all", mac, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cr-dsh-bare-"));
+  try {
+    const repo = path.join(root, "repo");
+    for (const part of ["package.json", "scripts/import-dsh.ts", "packages/router"]) {
+      fs.cpSync(new URL(`../../../${part}`, import.meta.url), path.join(repo, part), { recursive: true, filter: (from) => !from.endsWith("node_modules") });
+    }
+    const home = path.join(root, "home");
+    // Block YAML with what safe_load refuses by default: a timestamp, a date and an alias.
+    fs.writeFileSync(path.join(root, ".credentials.yaml"), [
+      "version: 1", "records:", "  multi-account/openai-codex-00000001:", "    kind: grant", "    createdAt: 2026-12-01T10:00:00Z", "    day: 2026-12-01",
+      "    payload:", "      valid: true", "      label: Società", "      grant: &g", "        type: oauth", `        access: ${jwt("u1@example.test", "a")}`,
+      `        expires: ${Date.now() + HOUR}`, `        accountId: ${accountId(1)}`, "  copy:", "    payload: *g", "",
+    ].join("\n"));
+    const out = execFileSync(process.execPath, [path.join(repo, "scripts", "import-dsh.ts"), "--sync"], {
+      encoding: "utf8", env: { HOME: root, CLAUDERIPPLE_HOME: home, DSH_HOME: root },
+    });
+    assert.match(out, /1 aggiunti/);
+    assert.equal(readChatGptAccounts(home)[0]!.label, "Società");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

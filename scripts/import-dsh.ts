@@ -10,35 +10,54 @@
 //
 // Nothing here prints a token, a key or an account id.
 
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { agentPlistPath, launchctl, type Launchctl } from "../packages/cli/src/launchd.ts";
-import { ConfigStore, adminPort, headerValueProblem, homeDir, type Config } from "../packages/router/src/config.ts";
+// Types only from these two: at run time they pull in npm packages, and the checkout the agent runs
+// from may have none. Hence the few lines of them repeated below.
+import type { Launchctl } from "../packages/cli/src/launchd.ts";
+import type { Config } from "../packages/router/src/config.ts";
 import { writeJsonAtomic } from "../packages/router/src/locked-file.ts";
 import { PRESETS } from "../packages/router/src/presets.ts";
 import { chatgptAccountsPath, readChatGptAccounts, sameIdentity, saveChatGptAccount, updateChatGptAccount } from "../packages/router/src/providers/chatgpt/accounts.ts";
 import { identityFromTokens } from "../packages/router/src/providers/chatgpt/auth.ts";
 
-// shortcut: js-yaml is only a transitive dependency (electron-builder); declare it if that goes.
-const yaml = createRequire(import.meta.url)("js-yaml") as { load(text: string): unknown };
+// shortcut: macOS's own Ruby reads the YAML, because the checkout this runs from has no YAML
+// library installed; use one if ClaudeRipple ever depends on it.
+const YAML_TO_JSON = 'require "yaml"; require "json"; require "date"; '
+  + 'STDOUT.write(JSON.generate(YAML.safe_load(STDIN.read.force_encoding("UTF-8"), permitted_classes: [Date, Time], aliases: true)))';
+
+/** The file goes in on stdin and Ruby's own messages, which quote it, are thrown away. */
+function parseYaml(text: string): unknown {
+  return JSON.parse(execFileSync("/usr/bin/ruby", ["-e", YAML_TO_JSON], {
+    input: text, stdio: ["pipe", "pipe", "ignore"], encoding: "utf8", env: {}, timeout: 20_000, maxBuffer: 16 * 1024 * 1024,
+  }));
+}
 
 export const SYNC_LABEL = "com.clauderipple.dsh-sync";
 
-/** The dashboard's default ChatGPT list (ui/presets-fallback.js); a test keeps the two equal. */
-export const CHATGPT_MODELS = [
-  { id: "gpt-5.6-terra", name: "GPT-5.6 Terra" },
-  { id: "gpt-5.6-sol", name: "GPT-5.6 Sol" },
-  { id: "gpt-5.6-luna", name: "GPT-5.6 Luna" },
-  { id: "gpt-6-astra", name: "GPT-6 Astra" },
-  { id: "gpt-6-sol", name: "GPT-6 Sol" },
-  { id: "gpt-6-luna", name: "GPT-6 Luna" },
-];
-
 type Model = { id: string; name: string; effortLevels?: string[]; contextWindow?: number };
 const LADDER = ["low", "medium", "high", "xhigh", "max"];
+const chatgpt = (id: string, name: string, rawWindow = 272_000, effortLevels = LADDER): Model =>
+  // Stored as a discovered model is: the 95% of the raw window that Codex runs with (chatgpt/catalog.ts).
+  ({ id, name, effortLevels, contextWindow: Math.floor((rawWindow * 95) / 100) });
+/** The list the owner uses in DSH. */
+const CHATGPT_MODELS: Model[] = [
+  chatgpt("gpt-6.3-astra", "GPT-6.3 Astra"),
+  chatgpt("gpt-6.2-sol", "GPT-6.2 Sol", 1_000_000),
+  chatgpt("gpt-6.1-terra", "GPT-6.1 Terra", 1_000_000),
+  chatgpt("gpt-6.2-astra", "GPT-6.2 Astra"),
+  chatgpt("gpt-6.1-sol", "GPT-6.1 Sol", 500_000),
+  chatgpt("gpt-6-astra", "GPT-6 Astra"),
+  chatgpt("gpt-6-sol", "GPT-6 Sol"),
+  chatgpt("gpt-6-luna", "GPT-6 Luna"),
+  chatgpt("gpt-5.6-luna", "GPT-5.6 Luna"),
+  chatgpt("gpt-5.6-sol", "GPT-5.6 Sol"),
+  chatgpt("gpt-5.6-terra", "GPT-5.6 Terra"),
+  chatgpt("gpt-5.5", "GPT-5.5", 272_000, LADDER.filter((level) => level !== "max")),
+];
 const KEY_PROVIDERS: { preset: string; env: string; models: Model[] }[] = [
   { preset: "inferhub", env: "INFERHUB_API_KEY", models: [{ id: "minimax-m4", name: "MiniMax M4", effortLevels: LADDER, contextWindow: 1_000_000 }] },
   { preset: "lutheos", env: "LUTHEOS_API_KEY", models: [{ id: "deepseek-v4.1-flash-abliterated", name: "DeepSeek V4.1 Flash 1214 Abliterated", effortLevels: ["high", "max"] }] },
@@ -53,6 +72,17 @@ const KEY_PROVIDERS: { preset: string; env: string; models: Model[] }[] = [
     ],
   },
 ];
+
+const homeDir = (): string => process.env.CLAUDERIPPLE_HOME ?? path.join(os.homedir(), ".clauderipple");
+
+const launchctl: Launchctl = (args) => {
+  try {
+    execFileSync(process.env.CLAUDERIPPLE_LAUNCHCTL ?? "launchctl", args, { stdio: "ignore", timeout: 20_000 });
+    return { ok: true, out: "" };
+  } catch {
+    return { ok: false, out: "" };
+  }
+};
 
 /** An error whose message is written here, so it is safe to print. */
 class Stop extends Error {}
@@ -80,10 +110,10 @@ export function readDsh(dir: string): { accounts: DshAccount[]; keys: Rec } {
   }
   let doc: Rec;
   try {
-    doc = rec(yaml.load(text));
+    doc = rec(parseYaml(text));
   } catch {
-    // The parser's own message quotes the lines around the fault, secrets included.
-    throw new Stop("Il file delle credenziali di DSH non è YAML valido.");
+    // No detail: a parser's message quotes the lines around the fault, secrets included.
+    throw new Stop("Il file delle credenziali di DSH non è YAML valido, oppure /usr/bin/ruby non funziona.");
   }
   if (doc.version !== 1) throw new Stop("Versione del file delle credenziali di DSH non supportata (serve la 1).");
   if (doc.refs !== undefined && doc.refs !== null && rec(doc.refs) !== doc.refs) throw new Stop("La sezione `refs` di DSH ha un formato inatteso.");
@@ -218,7 +248,7 @@ function withProviders(config: Config, keys: Rec, say: (line: string) => void): 
     const raw = keys[wanted.env];
     if (raw !== undefined && raw !== null && typeof raw !== "string") throw new Stop(`La chiave ${wanted.env} in DSH non è una stringa.`);
     const key = (raw ?? "").replace(/^\s*bearer\s+/i, "").replace(/\s+/g, "");
-    if (!key || headerValueProblem(key)) {
+    if (!key || /[^\x21-\x7e]/.test(key)) {
       say(`Provider ${preset.name}: chiave ${wanted.env} ${key ? "non valida" : "mancante"}, saltato.`);
       continue;
     }
@@ -244,7 +274,14 @@ function adminClient(home: string): Admin {
   const file = path.join(home, "config.json");
   // Without a config there is no installation to talk to, and the default port must not be guessed.
   if (!fs.existsSync(file)) throw new Stop("Configurazione di ClaudeRipple non trovata: installalo e avvialo prima.");
-  const url = `http://127.0.0.1:${adminPort(new ConfigStore(file).get())}/api/config`;
+  let port: number;
+  try {
+    const config = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Config>;
+    port = config.admin?.port ?? (config.listen?.port ?? 8790) + 1;
+  } catch {
+    throw new Stop("La configurazione di ClaudeRipple è illeggibile.");
+  }
+  const url = `http://127.0.0.1:${port}/api/config`;
   const call = async (init?: RequestInit) => {
     try {
       return await fetch(url, { ...init, signal: AbortSignal.timeout(20_000) });
@@ -267,7 +304,7 @@ function adminClient(home: string): Admin {
   };
 }
 
-const plistFile = (): string => agentPlistPath(SYNC_LABEL);
+const plistFile = (): string => path.join(process.env.CLAUDERIPPLE_LAUNCH_AGENTS_DIR ?? path.join(os.homedir(), "Library", "LaunchAgents"), `${SYNC_LABEL}.plist`);
 const domain = (): string => `gui/${process.getuid?.() ?? 501}`;
 const xml = (value: string): string => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
