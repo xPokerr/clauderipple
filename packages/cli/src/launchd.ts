@@ -27,7 +27,7 @@ export function plistPath(): string {
   return agentPlistPath(launchdLabel());
 }
 
-function agentPlistPath(label: string): string {
+export function agentPlistPath(label: string): string {
   const dir = process.env.CLAUDERIPPLE_LAUNCH_AGENTS_DIR ?? path.join(os.homedir(), "Library", "LaunchAgents");
   return path.join(dir, `${label}.plist`);
 }
