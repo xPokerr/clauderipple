@@ -5375,7 +5375,9 @@ function openAnthropicProviderForm(options) {
     const next = clone(await latestConfig());
     const providerName = existing ? options.name : uniqueName(typedName, next.providers);
     const checkedModels = withSavedModelFields(form.querySelector(".model-picker").selected(), existing && next.providers[options.name]);
-    const provider = { type: "anthropic", auth: auth.value, ...(auth.value === "claude-code" && accountPool ? { accountPool: true } : {}), ...(auth.value === "api-key" && (keyInput.value || (existing && existing.apiKey)) ? { apiKey: keyInput.value || existing.apiKey } : {}), limits: limitsInput.checked, models: checkedModels };
+    // The account policy is set on the Accounts tab, not here; only a claude-code login may hold one.
+    const accountPolicy = auth.value === "claude-code" && existing ? (next.providers[options.name] || existing).accountPolicy : undefined;
+    const provider = { type: "anthropic", auth: auth.value, ...(accountPolicy ? { accountPolicy } : {}), ...(auth.value === "claude-code" && accountPool ? { accountPool: true } : {}), ...(auth.value === "api-key" && (keyInput.value || (existing && existing.apiKey)) ? { apiKey: keyInput.value || existing.apiKey } : {}), limits: limitsInput.checked, models: checkedModels };
     next.providers[providerName] = applyProviderLabel(provider, providerName, existing ? typedProviderName(typedName, options.name, existing) : typedName);
     // accountPool makes these models native Claude routing targets. Without it this remains the
     // historical OpenAI ingress provider, and routing deliberately ignores it.

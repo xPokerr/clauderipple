@@ -961,7 +961,7 @@ export class Proxy {
     const log = (line: string): void => this.deps.log.info(`${name}: ${line}`);
     if (provider.type === "chatgpt") {
       const adapter = this.chatgpt(name, provider);
-      // ponytail: one refresh per provider per 5 min; providers sharing accounts ask once each.
+      // shortcut: one refresh per provider per 5 min, so providers sharing accounts ask once each; key by account if that draws 429s.
       if (needsQuota(policy) && Date.now() - (this.policyRefreshed.get(name) ?? 0) >= 5 * 60_000) {
         this.policyRefreshed.set(name, Date.now());
         void adapter.fetchRateLimits().catch(() => undefined);

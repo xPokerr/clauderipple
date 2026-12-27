@@ -1723,7 +1723,7 @@ tight, and nothing at 100 or more.
     single key. POST `/api/credentials/clear-cooldown` with `{provider, id}` clears one key's runtime
     health. Cooldown clearing also works while an entry is paused, without resuming it.
   - **Account policy (2026-12-27, `account-policy.ts`).** Optional `accountPolicy` on a `chatgpt`
-    provider or an `anthropic` one with `accountPool`: `autoSwitch` (default true), `priority`
+    provider or an `anthropic` one with `auth: "claude-code"` (inactive while `accountPool` is off): `autoSwitch` (default true), `priority`
     (`order` | `most-remaining` | `reset-soonest`) and `reserve` (percent *remaining*, 0..90,
     `fiveHour`/`weekly` and the `newChat…` pair). Absent, nothing changes. `CredentialPool.pick`
     applies it through one per-provider hook (`usePolicy`, fed by `Proxy.accountRules` from the live

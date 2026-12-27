@@ -150,6 +150,8 @@ test("accountPolicy is validated", () => {
     { reserve: { weekly: 91 } }, { reserve: { weekly: -1 } }, { reserve: { weekly: 1.5 } }, { reserve: { weekly: "5" } }]) {
     assert.equal(errors({ ...claude, accountPolicy: bad }).length, 1, JSON.stringify(bad));
   }
-  assert.equal(errors({ type: "anthropic", auth: "claude-code", accountPolicy: {} }).length, 1);
+  // Rotation off keeps the settings, inactive.
+  assert.deepEqual(errors({ type: "anthropic", auth: "claude-code", accountPolicy: good }), []);
+  assert.equal(errors({ type: "anthropic", auth: "api-key", accountPolicy: {} }).length, 1);
   assert.equal(errors({ type: "openai-compatible", url: "https://x.test", accountPolicy: {} }).length, 1);
 });
