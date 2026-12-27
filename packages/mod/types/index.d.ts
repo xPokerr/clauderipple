@@ -244,6 +244,12 @@ export type Settings = {
    * it leaves the key out (packages/router/src/mod-settings.ts KEPT_WHEN_ABSENT).
    */
   bandLimits: BandLimit[]
+  /**
+   * How the band's limits row reads a provider with several accounts and no `bandLimits` entry:
+   * one total per window (the mean of the accounts' shares), or the account in use. Picked in the
+   * limits pane.
+   */
+  bandAccounts: 'total' | 'active'
   setupDone: boolean
 }
 

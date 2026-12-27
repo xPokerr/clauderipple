@@ -21,7 +21,7 @@ export type { ModSettingsSnapshot };
  * that leaves one out keeps the stored value instead. The admin PUT handler keeps the same fields
  * omitted when it normalizes the rest of the snapshot.
  */
-export const KEPT_WHEN_ABSENT = ["idleCompact", "bandLimits", "language"] as const;
+export const KEPT_WHEN_ABSENT = ["idleCompact", "bandLimits", "bandAccounts", "language"] as const;
 
 export class ModSettingsInputError extends Error {
   readonly status: number;

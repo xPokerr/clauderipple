@@ -671,7 +671,13 @@ function countsHere(mark: FullMark, basis: number | null, model: string, at: num
  * own close. The windows are read afresh on the way in, once a minute at most (refreshLimits).
  */
 function limitsActions($: EngineInterface): LimitsActions {
-  return { close: () => $.ui.close({ id: LIMITS_PANE }) }
+  return {
+    close: () => $.ui.close({ id: LIMITS_PANE }),
+    setBandAccounts: async bandAccounts => {
+      const s = await currentSettings($)
+      if (!await saveSettings($, { ...s, bandAccounts }, s)) await $.ui.toast(t(await read($, lang), 'band.routerDown'))
+    },
+  }
 }
 /**
  * The limits pane says the time left to each reset to the minute, so it is drawn again when the
@@ -3505,7 +3511,7 @@ async function dashboard($: EngineInterface, working: boolean): Promise<Dashboar
     agents: counts,
     compactions: await read($, compactions),
     logOpen: await read($, logOpen), agentsOpen: await read($, agentsOpen), effortMenu: await read($, effortMenuOpen),
-    hide: s.hide, extras: s.extras, bandLimits: s.bandLimits, isWorking: working,
+    hide: s.hide, extras: s.extras, bandLimits: s.bandLimits, bandAccounts: s.bandAccounts, isWorking: working,
     ...(activeModeOf(s) ? { mode: activeModeOf(s)!.name } : {}),
     ...(pinned ? { delegationPin: titleName(pinned.model, await read($, routerModels)), ...(pinned.said ? { delegationSaid: pinned.said } : {}) } : {}),
   }
@@ -4970,7 +4976,7 @@ export const register: Register = on => {
       const today = held?.today?.from === localMidnight(frame.now) ? held.today : null
       const week = held?.week?.from === localMidnight(frame.now, 6) ? held.week : null
       scheduleLimitsRedraw($, items, frame.now)
-      return renderLimits($.ui.resolve(e), frame, { items, cost: { ...(today ? { today } : {}), ...(week ? { week } : {}) }, ...(save !== null && save > frame.now ? { saveUntil: save } : {}) }, limitsActions($)) as RenderElement
+      return renderLimits($.ui.resolve(e), frame, { items, bandAccounts: (await currentSettings($)).bandAccounts, cost: { ...(today ? { today } : {}), ...(week ? { week } : {}) }, ...(save !== null && save > frame.now ? { saveUntil: save } : {}) }, limitsActions($)) as RenderElement
     } catch (error) { return limitsRenderFailure($, e, error, frame) }
   }).catch(($, e, next) => limitsRenderFailure($, e, next.error.message ?? next.error.kind))
 }

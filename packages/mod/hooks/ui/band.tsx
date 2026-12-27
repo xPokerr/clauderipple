@@ -835,9 +835,9 @@ function limitsRowPlan(frame: Frame, view: DashboardView, budget: number, pressa
   if (!items.length || !view.extras.includes('limits')) return null
   // The providers and accounts the owner chose, by default one account each, the one in use.
   const full = limitGroups(items)
-  const all = bandLimitGroups(full, view.bandLimits)
+  const all = bandLimitGroups(full, view.bandLimits, view.bandAccounts, frame.now)
   // Numbering follows the whole set of accounts a provider has, decided before any narrowing.
-  const numbered = bandLimitNumbered(full, all, view.bandLimits)
+  const numbered = bandLimitNumbered(full, view.bandLimits)
   // Save mode's word sat beside the first row's limit; with this row drawn it follows Claude's
   // windows, once however many Claude accounts the row shows.
   const save = !!view.limit?.save
