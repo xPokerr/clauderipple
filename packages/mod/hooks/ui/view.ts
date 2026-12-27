@@ -673,8 +673,10 @@ export function limitWindowKey(item: Pick<LimitItem, 'kind' | 'label' | 'windowM
 /**
  * A provider's accounts as one group, `accounts` their number: each window the mean share of the
  * accounts that have it (plans are taken as equal in size, the router sends no size), with the
- * soonest reset still ahead, when some room comes back. No pace forecast: when one account runs
- * out the router moves to the next, so no single account's forecast is the total's.
+ * soonest reset still ahead, when some room comes back. Its forecast is the pool's (2026-12-27):
+ * the router moves to the next account when one runs out, so the accounts' average paces (each
+ * `projectedPercent` over its window) are added up against the room left on all of them; none when
+ * that lands past the first reset that gives room back.
  */
 export function totalLimitGroup(accounts: readonly LimitGroup[], now: number): LimitGroup {
   const windows = new Map<string, LimitItem[]>()
@@ -683,7 +685,11 @@ export function totalLimitGroup(accounts: readonly LimitGroup[], now: number): L
     const { accountId, accountAliases, accountLabel, inUse, resetsAt, exhaustsAt, projectedPercent, ...shared } = same[0]!
     const resets = same.flatMap(item => (item.resetsAt ? [item.resetsAt] : [])).sort((a, b) => Date.parse(a) - Date.parse(b))
     const next = resets.find(at => Date.parse(at) > now) ?? resets[0]
-    return { ...shared, account: 0, percent: Math.round(same.reduce((n, item) => n + item.percent, 0) / same.length), ...(next ? { resetsAt: next } : {}) }
+    const live = same.filter(item => item.resetsAt && Date.parse(item.resetsAt) > now)
+    const rate = live.reduce((n, item) => n + (item.windowMinutes ? (item.projectedPercent ?? 0) / (item.windowMinutes * 60_000) : 0), 0)
+    const out = Math.round(now + same.reduce((n, item) => n + Math.max(0, 100 - item.percent), 0) / rate)
+    const back = live.filter(item => item.percent > 0).map(item => Date.parse(item.resetsAt!))
+    return { ...shared, account: 0, percent: Math.round(same.reduce((n, item) => n + item.percent, 0) / same.length), ...(next ? { resetsAt: next } : {}), ...(rate > 0 && back.length && out < Math.min(...back) ? { exhaustsAt: out } : {}) }
   })
   const { provider, type, title } = accounts[0]!
   return { key: provider + '#total', provider, ...(type ? { type } : {}), ...(title ? { title } : {}), account: 0, accounts: accounts.length, items }

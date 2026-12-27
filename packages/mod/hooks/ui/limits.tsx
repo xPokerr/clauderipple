@@ -307,13 +307,13 @@ function accountCell(account: LimitGroup, window: LimitItem, head: LimitGroup, n
   const item = account.items.find(other => limitWindowKey(other) === limitWindowKey(window))
   if (!item) return { name, figure: '—', left: '', tone: 'ink', note: '' }
   const reset = resetOf(item, now)
-  const note = exhaustSentence(item, now, lang)
   return {
     name,
     figure: percentOf(item),
     left: reset.kind === 'ahead' ? ' · ' + timeLeft(reset.at - now, lang) : '',
-    tone: reset.kind === 'passed' ? 'ink' : limitItemTone(item, now),
-    note: reset.kind === 'passed' ? name + ': ' + t(lang, 'limits.passed', { date: resetMoment(reset.at, lang) }) + ' ' + t(lang, 'limits.stale') : note ? name + ': ' + note : '',
+    // No pace forecast here: the pool's, under the total, is the one that says when the work stops.
+    tone: reset.kind === 'passed' ? 'ink' : limitTone(item.percent),
+    note: reset.kind === 'passed' ? name + ': ' + t(lang, 'limits.passed', { date: resetMoment(reset.at, lang) }) + ' ' + t(lang, 'limits.stale') : '',
   }
 }
 
