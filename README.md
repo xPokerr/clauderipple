@@ -341,8 +341,8 @@ you map go to your provider, everything else goes to Anthropic byte for byte.
 - **Any model in Claude Desktop and Claude Code.** GPT-6 Sol / Luna / Astra and
   GPT-5.6 Terra / Sol / Luna through your ChatGPT Plus/Pro subscription (new models
   appear the day OpenAI serves them), Google Gemini, or DeepSeek, Kimi, GLM,
-  MiniMax, Qwen, Grok, Mistral, Groq, Together, Fireworks, OpenRouter (400+ models)
-  and local Ollama / LM Studio. Under their real names in the picker, or mapped onto
+  MiniMax, Qwen, Grok, Mistral, Groq, Together, Fireworks, OpenRouter (400+ models),
+  InferHub, Lutheos, and local Ollama / LM Studio / Magpie. Under their real names in the picker, or mapped onto
   a Claude name.
 - **Claude in the Codex app and Codex CLI.** A local OpenAI-compatible endpoint that
   Codex treats as a provider; Claude models appear in Codex's own model list. Uses
@@ -777,6 +777,8 @@ provider you configured is available the same way.
 | OpenCode Go, OpenCode Zen | OpenAI-compatible (Anthropic protocol for some models; Google protocol on Go) | API key | preset | Go's subscription quota and per-model prices shown |
 | xAI Grok, Mistral, Groq, Together, Fireworks | OpenAI-compatible | API key | discovered | translated (Chat Completions / Responses) |
 | Ollama, LM Studio | OpenAI-compatible, local | none | discovered | |
+| InferHub, Lutheos | OpenAI-compatible | API key | discovered | translated (Chat Completions); chat turns not yet tested with a live key |
+| Magpie | OpenAI-compatible, local gateway | none needed to list models | discovered (your routing groups) | reasoning levels read from the list; its upstreams may be paid |
 | Anthropic | native | Claude login(s) or API key | Claude models | optional sticky rotation for Claude Desktop/Code; Codex picks one login |
 | Anything else | custom | your choice | discovered | any Anthropic- or OpenAI-compatible endpoint |
 

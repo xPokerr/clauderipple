@@ -106,7 +106,7 @@ function requestBody(wire: WireCandidate["wire"], id: string, effort?: string): 
  * measuring only what the provider declared could narrow a ladder but never widen one and the level
  * stayed invisible. The candidate set has to be wider than the configuration it is correcting.
  */
-const KNOWN_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "ultra", "max"];
+export const KNOWN_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "ultra", "max"];
 
 /** A value no vendor defines, sent to make the endpoint name the ones it does. */
 const NOT_A_LEVEL = "clauderipple-probe";
