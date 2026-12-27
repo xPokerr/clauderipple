@@ -466,18 +466,18 @@ test('an account label reads short: an email\'s local part, a long name cut, a p
   assert.equal(limitAccountLabel('  '), '')
 })
 
-test('the band keeps one account per provider, the one in use, unnumbered', () => {
+test('active mode keeps the account in use, numbered for providers with several accounts', () => {
   const groups = limitGroups(routerLimitItems(MANY, NOW))
-  const band = bandLimitGroups(groups)
+  const band = bandLimitGroups(groups, undefined, 'active', NOW)
   assert.deepEqual(band.map(g => g.key), ['anthropic#1', 'chatgpt#1'])
-  const numbered = limitGroupNumbered(band)
-  assert.deepEqual(band.map(g => limitGroupName(g, numbered(g))), ['Claude', 'GPT'])
+  const numbered = bandLimitNumbered(groups)
+  assert.deepEqual(band.map(g => limitGroupName(g, numbered(g))), ['Claude 2', 'GPT 2'])
   // None marked (an older router, or the in-use account's usage unknown): the first, the app login.
   const unmarked = limitGroups(routerLimitItems({ providers: [{ ...MANY.providers[0]!, accounts: MANY.providers[0]!.accounts.map(({ inUse: _, ...a }) => a) }] }, NOW))
-  assert.deepEqual(bandLimitGroups(unmarked).map(g => g.key), ['anthropic#0'])
+  assert.deepEqual(bandLimitGroups(unmarked, undefined, 'active', NOW).map(g => g.key), ['anthropic#0'])
   // A single Claude account and the fallback path's 'claude' provider pass unchanged.
   const fallback = limitGroups([{ provider: 'claude', type: 'anthropic', title: 'Claude', account: 0, kind: 'five_hour', label: '', percent: 3 }])
-  assert.deepEqual(bandLimitGroups(fallback), fallback)
+  assert.deepEqual(bandLimitGroups(fallback, undefined, 'active', NOW), fallback)
 })
 
 // 2026-11-19: the owner picks in the dashboard which providers and accounts the band's row shows
@@ -495,8 +495,8 @@ const choose = (...choices: BandLimit[]): BandLimit[] => choices
 /** The host's own Claude reading (DashboardView.limit): this session's, whichever account the app is logged into; save mode on. */
 const HOST: NonNullable<DashboardView['limit']> = { kind: 'seven_day', percent: 70, save: true }
 const bandNames = (groups: ReturnType<typeof limitGroups>, choices: BandLimit[]) => {
-  const band = bandLimitGroups(groups, choices)
-  const numbered = bandLimitNumbered(groups, band, choices)
+  const band = bandLimitGroups(groups, choices, 'active', NOW)
+  const numbered = bandLimitNumbered(groups, choices)
   return band.map(g => limitGroupName(g, numbered(g)))
 }
 
@@ -520,38 +520,40 @@ test('each account\'s owner id reaches its windows and its group; a row without 
   assert.equal('accountId' in groups[5]!, false)
 })
 
-test('no choice is the band as it was: one account a provider, the one in use, unnumbered', () => {
+test('no choice shows provider totals by default and numbered accounts in active mode', () => {
   const groups = limitGroups(routerLimitItems(IDS, NOW))
-  const band = bandLimitGroups(groups)
+  const total = bandLimitGroups(groups)
+  assert.deepEqual(total.map(g => [g.key, limitGroupName(g, false), g.items.map(i => i.percent)]), [
+    ['anthropic#total', 'Claude ×3', [45, 2]], ['chatgpt#total', 'GPT ×2', [44]], ['opencode-go#total', 'Go ×2', [6]],
+  ])
+  const band = bandLimitGroups(groups, undefined, 'active', NOW)
   assert.deepEqual(band.map(g => g.key), ['anthropic#1', 'chatgpt#1', 'opencode-go#0'])
-  assert.deepEqual(bandLimitGroups(groups, []), band)
-  assert.deepEqual(bandLimitGroups(groups, undefined), band)
-  const plain = limitGroupNumbered(band)
   for (const choices of [undefined, []]) {
-    const numbered = bandLimitNumbered(groups, band, choices)
-    assert.deepEqual(band.map(numbered), band.map(plain))
+    assert.deepEqual(bandLimitGroups(groups, choices, undefined, NOW), total)
+    assert.deepEqual(bandLimitGroups(groups, choices, 'active', NOW), band)
+    const numbered = bandLimitNumbered(groups, choices)
+    assert.deepEqual(band.map(g => limitGroupName(g, numbered(g))), ['Claude 2', 'GPT 2', 'Go 1'])
   }
-  assert.deepEqual(bandNames(groups, []), ['Claude', 'GPT', 'Go'])
 })
 
-test('a provider set to off leaves the row; the others keep the default', () => {
+test('a provider set to off leaves the row; the others keep their account in active mode', () => {
   const groups = limitGroups(routerLimitItems(IDS, NOW))
-  assert.deepEqual(bandLimitGroups(groups, choose({ provider: 'opencode-go', show: 'off' })).map(g => g.key), ['anthropic#1', 'chatgpt#1'])
-  assert.deepEqual(bandLimitGroups(groups, choose({ provider: 'anthropic', show: 'off' })).map(g => g.key), ['chatgpt#1', 'opencode-go#0'])
+  assert.deepEqual(bandLimitGroups(groups, choose({ provider: 'opencode-go', show: 'off' }), 'active', NOW).map(g => g.key), ['anthropic#1', 'chatgpt#1'])
+  assert.deepEqual(bandLimitGroups(groups, choose({ provider: 'anthropic', show: 'off' }), 'active', NOW).map(g => g.key), ['chatgpt#1', 'opencode-go#0'])
   // A choice for a provider the router did not answer for changes nothing.
-  assert.deepEqual(bandLimitGroups(groups, choose({ provider: 'minimax', show: 'off' })).map(g => g.key), ['anthropic#1', 'chatgpt#1', 'opencode-go#0'])
-  assert.deepEqual(bandNames(groups, choose({ provider: 'opencode-go', show: 'off' })), ['Claude', 'GPT'])
+  assert.deepEqual(bandLimitGroups(groups, choose({ provider: 'minimax', show: 'off' }), 'active', NOW).map(g => g.key), ['anthropic#1', 'chatgpt#1', 'opencode-go#0'])
+  assert.deepEqual(bandNames(groups, choose({ provider: 'opencode-go', show: 'off' })), ['Claude 2', 'GPT 2'])
 })
 
 test('all draws every account read, the one in use first, each numbered by its own account number', () => {
   const groups = limitGroups(routerLimitItems(IDS, NOW))
   const gpt = choose({ provider: 'chatgpt', show: 'all' })
-  assert.deepEqual(bandLimitGroups(groups, gpt).map(g => g.key), ['anthropic#1', 'chatgpt#1', 'chatgpt#0', 'opencode-go#0'])
-  // Claude, not named, is still its one account in use, unnumbered.
-  assert.deepEqual(bandNames(groups, gpt), ['Claude', 'GPT 2', 'GPT 1', 'Go'])
-  assert.deepEqual(bandNames(groups, choose({ provider: 'anthropic', show: 'all' })), ['Claude 2', 'Claude 1', 'Claude 4', 'GPT', 'Go'])
+  assert.deepEqual(bandLimitGroups(groups, gpt, 'active', NOW).map(g => g.key), ['anthropic#1', 'chatgpt#1', 'chatgpt#0', 'opencode-go#0'])
+  // Claude, not named, keeps its numbered account in use in active mode.
+  assert.deepEqual(bandNames(groups, gpt), ['Claude 2', 'GPT 2', 'GPT 1', 'Go 1'])
+  assert.deepEqual(bandNames(groups, choose({ provider: 'anthropic', show: 'all' })), ['Claude 2', 'Claude 1', 'Claude 4', 'GPT 2', 'Go 1'])
   // Keys without ids: all still means every key the router read.
-  assert.deepEqual(bandNames(groups, choose({ provider: 'opencode-go', show: 'all' })), ['Claude', 'GPT', 'Go 1', 'Go 2'])
+  assert.deepEqual(bandNames(groups, choose({ provider: 'opencode-go', show: 'all' })), ['Claude 2', 'GPT 2', 'Go 1', 'Go 2'])
   // One account read: no number to tell it from another.
   const one = limitGroups(routerLimitItems({ providers: [{ ...IDS.providers[1]!, accounts: [IDS.providers[1]!.accounts[0]!] }] }, NOW))
   assert.deepEqual(bandNames(one, gpt), ['GPT'])
@@ -560,32 +562,32 @@ test('all draws every account read, the one in use first, each numbered by its o
 test('a chosen account is found by its id when its number moves', () => {
   const gpt = choose({ provider: 'chatgpt', show: 'accounts', accounts: ['team-id'] })
   const groups = limitGroups(routerLimitItems(IDS, NOW))
-  assert.deepEqual(bandLimitGroups(groups, gpt).map(g => g.key), ['anthropic#1', 'chatgpt#1', 'opencode-go#0'])
-  assert.deepEqual(bandNames(groups, gpt), ['Claude', 'GPT 2', 'Go'])
+  assert.deepEqual(bandLimitGroups(groups, gpt, 'active', NOW).map(g => g.key), ['anthropic#1', 'chatgpt#1', 'opencode-go#0'])
+  assert.deepEqual(bandNames(groups, gpt), ['Claude 2', 'GPT 2', 'Go 1'])
   // The account before it paused: the router numbers the rest again, so the same account is index 0.
   const paused = { providers: [{ ...IDS.providers[1]!, accounts: [{ ...IDS.providers[1]!.accounts[1]!, account: 0 }] }] }
   const moved = limitGroups(routerLimitItems(paused, NOW))
-  assert.deepEqual(bandLimitGroups(moved, gpt).map(g => [g.key, g.accountId]), [['chatgpt#0', 'team-id']])
+  assert.deepEqual(bandLimitGroups(moved, gpt, 'active', NOW).map(g => [g.key, g.accountId]), [['chatgpt#0', 'team-id']])
   assert.deepEqual(bandNames(moved, gpt), ['GPT'])
 })
 
 test('a chosen account the router did not answer for draws nothing, and no other account stands in', () => {
   const groups = limitGroups(routerLimitItems(IDS, NOW))
-  assert.deepEqual(bandLimitGroups(groups, choose({ provider: 'chatgpt', show: 'accounts', accounts: ['gone'] })).map(g => g.key), ['anthropic#1', 'opencode-go#0'])
+  assert.deepEqual(bandLimitGroups(groups, choose({ provider: 'chatgpt', show: 'accounts', accounts: ['gone'] }), 'active', NOW).map(g => g.key), ['anthropic#1', 'opencode-go#0'])
   // Keys without ids are never matched by a chosen id.
-  assert.deepEqual(bandLimitGroups(groups, choose({ provider: 'opencode-go', show: 'accounts', accounts: ['key one', '0'] })).map(g => g.key), ['anthropic#1', 'chatgpt#1'])
+  assert.deepEqual(bandLimitGroups(groups, choose({ provider: 'opencode-go', show: 'accounts', accounts: ['key one', '0'] }), 'active', NOW).map(g => g.key), ['anthropic#1', 'chatgpt#1'])
   // Of two chosen, only the second answered (the first not read yet): it alone, by its own number.
   const both = choose({ provider: 'chatgpt', show: 'accounts', accounts: ['legacy', 'team-id'] })
   const half = limitGroups(routerLimitItems({ providers: [{ ...IDS.providers[1]!, accounts: [IDS.providers[1]!.accounts[1]!] }] }, NOW))
-  assert.deepEqual(bandLimitGroups(half, both).map(g => g.key), ['chatgpt#1'])
+  assert.deepEqual(bandLimitGroups(half, both, 'active', NOW).map(g => g.key), ['chatgpt#1'])
   assert.deepEqual(bandNames(half, both), ['GPT 2'])
   // Both answered: in use first, both numbered.
-  assert.deepEqual(bandNames(groups, both), ['Claude', 'GPT 2', 'GPT 1', 'Go'])
+  assert.deepEqual(bandNames(groups, both), ['Claude 2', 'GPT 2', 'GPT 1', 'Go 1'])
 })
 
 test('narrow, a chosen provider keeps its account in use and drops the other first', () => {
   const groups = limitGroups(routerLimitItems(IDS, NOW))
-  const all = bandLimitGroups(groups, choose({ provider: 'chatgpt', show: 'all' }))
+  const all = bandLimitGroups(groups, choose({ provider: 'chatgpt', show: 'all' }), 'active', NOW)
   const measure = (gs: readonly { items: unknown[] }[]) => gs.reduce((n, g) => n + g.items.length, 0) + gs.length
   // Claude (five-hour, Fable) 3, each GPT account 2, Go 2: 9 cells. At 7 GPT 1, the account not in
   // use, goes before Go's whole group; at 5 Go goes too, and GPT 2, the one in use, stays.
@@ -807,14 +809,14 @@ test('a saved account the router no longer lists stays saved and matches nothing
   // The settings keep it: nothing there knows which accounts the router reads now.
   assert.deepEqual(normalizeSettings({ bandLimits: saved }).bandLimits, copy)
   const items = routerLimitItems(IDS, NOW)
-  const band = bandLimitGroups(limitGroups(items), saved)
+  const band = bandLimitGroups(limitGroups(items), saved, 'active', NOW)
   // Claude's paused choice draws nothing (not the account in use); GPT keeps only the one still read.
   assert.deepEqual(band.map(g => g.key), ['chatgpt#1', 'opencode-go#0'])
-  assert.deepEqual(bandNames(limitGroups(items), saved), ['GPT 2', 'Go'])
+  assert.deepEqual(bandNames(limitGroups(items), saved), ['GPT 2', 'Go 1'])
   assert.equal(bandClaudeLimit({ limit: HOST, limits: items, bandLimits: saved }), null)
   // Read again later, the same account comes back by its id.
   const back = routerLimitItems({ providers: [{ ...IDS.providers[0]!, accounts: [...IDS.providers[0]!.accounts, { account: 4, id: 'paused-id', at: NOW, windows: [{ kind: 'seven_day', used_percent: 33, window_minutes: 10080 }] }] }] }, NOW)
-  assert.deepEqual(bandLimitGroups(limitGroups(back), saved).map(g => g.key), ['anthropic#4'])
+  assert.deepEqual(bandLimitGroups(limitGroups(back), saved, 'active', NOW).map(g => g.key), ['anthropic#4'])
   assert.deepEqual(bandClaudeLimit({ limit: HOST, limits: back, bandLimits: saved }), { kind: 'seven_day', percent: 33, save: true })
   // The band never rewrites the choice it reads.
   assert.deepEqual(saved, copy)
@@ -1080,12 +1082,12 @@ test('every language says the forecast and the cost, with the placeholders the c
 test('a stored Claude account the app logs into is found on the login\'s row, which names it in sameAs', () => {
   const choice = choose({ provider: 'anthropic', show: 'accounts', accounts: ['stored-a'] })
   const before = limitGroups(routerLimitItems(IDS, NOW))
-  assert.deepEqual(bandLimitGroups(before, choice).map(g => g.key), ['anthropic#1', 'chatgpt#1', 'opencode-go#0'])
+  assert.deepEqual(bandLimitGroups(before, choice, 'active', NOW).map(g => g.key), ['anthropic#1', 'chatgpt#1', 'opencode-go#0'])
   // The router hides the stored copy behind the login's row (admin.ts anthropicLimitAccounts) and names it there.
   const [login, , other] = IDS.providers[0]!.accounts
   const after = limitGroups(routerLimitItems({ providers: [{ ...IDS.providers[0]!, accounts: [{ ...login!, sameAs: ['stored-a'], inUse: true }, other!] }] }, NOW))
   assert.deepEqual(after.map(g => g.accountAliases ?? []), [['stored-a'], []])
-  assert.deepEqual(bandLimitGroups(after, choice).map(g => g.key), ['anthropic#0'])
+  assert.deepEqual(bandLimitGroups(after, choice, 'active', NOW).map(g => g.key), ['anthropic#0'])
   // Ids that are not strings are not carried.
   const odd = routerLimitItems({ providers: [{ ...IDS.providers[0]!, accounts: [{ ...login!, sameAs: ['', 3, null] }] }] }, NOW)
   assert.ok(odd.every(item => !('accountAliases' in item)))

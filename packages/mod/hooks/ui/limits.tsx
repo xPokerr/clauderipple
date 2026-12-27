@@ -5,9 +5,8 @@
 // "4시간 뒤" or "수 15:35", and the owner asked for the mod's own look and the exact moment
 // (2026-10-29): the reset as a local date and time to the minute and the time left, both.
 //
-// Every account the owner added has its tile, Claude's stored accounts too (2026-11-04: the pane
-// showed only the Claude account in use). The band's row keeps to the account in use unless the
-// owner's bandLimits choice says otherwise (view.ts bandLimitGroups); the pane lists every one.
+// The pane lists every account, including Claude's stored accounts. The band's row defaults to
+// provider totals, with an account-in-use mode and dashboard overrides (view.ts bandLimitGroups).
 //
 // The desktop draws one capsule, as the Context pane does: the title, one line naming the windows
 // at 80% or more, then a tile per provider with a line per window: its name, a bar of the share in
@@ -68,12 +67,28 @@ function tilesOf(groups: readonly LimitGroup[], now: number): Tile[] {
   return [...by.values()].map(accounts => ({ name: limitGroupName(accounts[0]!, false), accounts, head: accounts.length > 1 ? totalLimitGroup(accounts, now) : accounts[0]! }))
 }
 
-/** The pane's one summary line: the windows at 80% or more by name (a provider's totals), else that none is. */
+/** A total under 80% can hide an account at its cap; name that account instead. */
 function nearLine(tiles: readonly Tile[], lang: Lang): { text: string; tone: Tonal } {
-  const near = tiles.flatMap(tile => tile.head.items.filter(item => limitTone(item.percent) !== 'ink').map(item => ({ tile, item })))
+  const near: { text: string; tone: Tonal }[] = []
+  for (const { name, head, accounts } of tiles) {
+    for (const item of head.items) {
+      const tone = limitTone(item.percent)
+      const window = windowName(item, head, lang)
+      if (tone !== 'ink') near.push({ text: name + ' ' + window + ' ' + percentOf(item), tone })
+      else if (accounts.length > 1) {
+        const key = limitWindowKey(item)
+        for (const account of accounts) {
+          const own = account.items.find(other => limitWindowKey(other) === key)
+          if (!own) continue
+          const tone = limitTone(own.percent)
+          if (tone !== 'ink') near.push({ text: limitGroupName(account, true) + ' ' + window + ' ' + percentOf(own), tone })
+        }
+      }
+    }
+  }
   if (!near.length) return { text: t(lang, 'limits.clear'), tone: 'ink' }
-  const list = near.map(({ tile, item }) => tile.name + ' ' + windowName(item, tile.head, lang) + ' ' + percentOf(item)).join(', ')
-  return { text: t(lang, 'limits.nearList', { list }), tone: near.some(({ item }) => limitTone(item.percent) === 'bad') ? 'bad' : 'warn' }
+  const list = near.map(entry => entry.text).join(', ')
+  return { text: t(lang, 'limits.nearList', { list }), tone: near.some(entry => entry.tone === 'bad') ? 'bad' : 'warn' }
 }
 
 const barOptions = (lang: Lang): { value: BandAccounts; label: string }[] => [{ value: 'total', label: t(lang, 'limits.barTotal') }, { value: 'active', label: t(lang, 'limits.barActive') }]
@@ -168,11 +183,10 @@ function tagOf(frame: Frame, label: string): { source: string; width: number } {
   return { source: flat ? svgDoc(width, TAG_H, frame.appearance, body) : svg(width, TAG_H, body), width }
 }
 
-function headDrawn(el: Els, frame: Frame, view: LimitsView, tiles: readonly Tile[], actions: LimitsActions): RenderNode {
+function headDrawn(el: Els, frame: Frame, view: LimitsView, tiles: readonly Tile[], near: ReturnType<typeof nearLine> | null, actions: LimitsActions): RenderNode {
   const { Box, Text } = el
   const k = lookOf(frame)
   const L = frame.lang
-  const near = tiles.length ? nearLine(tiles, L) : null
   return (
     <Box key="limits-head" flexDirection="column" width="100%" minWidth={0}>
       <Box key="limits-title" flexDirection="row" alignItems="center" columnGap={2} width="100%" minWidth={0}>
@@ -467,6 +481,7 @@ function costDrawn(el: Els, frame: Frame, cost: LimitsView['cost'], items: reado
 function limitsDrawn(el: Els, frame: Frame, view: LimitsView, actions: LimitsActions): RenderNode {
   const groups = limitGroups(view.items)
   const tiles = tilesOf(groups, frame.now)
+  const near = tiles.length ? nearLine(tiles, frame.lang) : null
   const saveGroup = saveGroupOf(groups)
   const drawn = tiles.map(tile => groupDrawn(el, frame, view, tile, saveGroup))
   const cost = costDrawn(el, frame, view.cost, view.items, innerCells(frame) - 4)
@@ -475,12 +490,12 @@ function limitsDrawn(el: Els, frame: Frame, view: LimitsView, actions: LimitsAct
   const rows = 5 + drawn.reduce((n, tile) => n + tile.rows + 0.5, 0) + 2
   return capsule(el, frame, {
     key: 'limits',
-    // The light sits behind the title, amber once a window is past 80%; still, as the pane redraws.
-    sea: { tone: tiles.length && nearLine(tiles, frame.lang).tone !== 'ink' ? 'amber' : 'violet', reach: 100, at: { x: 1.5 * CELL_PX + 28, y: ROW_PX * 0.5 + 28 } },
+    // The light stays still as the pane redraws and goes amber with the headline.
+    sea: { tone: near && near.tone !== 'ink' ? 'amber' : 'violet', reach: 100, at: { x: 1.5 * CELL_PX + 28, y: ROW_PX * 0.5 + 28 } },
     rows,
     paddingY: 1,
     gap: 1,
-    children: [headDrawn(el, frame, view, tiles, actions), ...drawn.map(tile => tile.node)],
+    children: [headDrawn(el, frame, view, tiles, near, actions), ...drawn.map(tile => tile.node)],
   })
 }
 
