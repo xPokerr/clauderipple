@@ -376,9 +376,9 @@ export class ChatGptAdapter {
   get lastRateLimits(): Record<string, unknown> | null {
     const credentials = this.accounts.peekCredentials();
     const active = credentials.find((c) => c.ownerId === this.activeOwner);
-    if (active && this.pool.hasUsable(this.name, [active]) && this.quotaOf(active.ownerId)) return this.quotaOf(active.ownerId)!;
+    if (active && this.pool.canServe(this.name, active) && this.quotaOf(active.ownerId)) return this.quotaOf(active.ownerId)!;
     // Otherwise the account the next turn would go to: a spent account's 100% is not what is left.
-    const next = credentials.find((c) => this.pool.hasUsable(this.name, [c]) && this.quotaOf(c.ownerId))
+    const next = this.pool.eligible(this.name, credentials).find((c) => this.pool.canServe(this.name, c) && this.quotaOf(c.ownerId))
       ?? credentials.find((c) => this.quotaOf(c.ownerId));
     return next ? this.quotaOf(next.ownerId)! : null;
   }
@@ -456,7 +456,7 @@ export class ChatGptAdapter {
 
   describeAuth(): string {
     const all = this.accounts.summaries();
-    const usable = this.accounts.peekCredentials().filter((c) => this.pool.hasUsable(this.name, [c])).length;
+    const usable = this.accounts.peekCredentials().filter((c) => this.pool.canServe(this.name, c)).length;
     return `accounts=${all.length} usable=${usable} mode=${this.cfg.auth ?? "auto"}`;
   }
 
@@ -467,6 +467,22 @@ export class ChatGptAdapter {
 
   signedIn(): boolean {
     return this.accounts.signedIn();
+  }
+
+  /** Every account still signed in, expired token or not, for the account policy. An expired one is refreshed behind. */
+  roster(): { ownerId: string; preferred: boolean }[] {
+    const own = this.accounts.ownAccounts().filter((a) => !a.paused && !a.needsReauth);
+    if (own.some((a) => this.now() >= a.expiresAt)) void this.accounts.refreshDue().catch((e: Error) => this.log.warn(`chatgpt account refresh task failed: ${e.message}`));
+    const codex = this.accounts.codexLogin();
+    return [
+      ...own.map((a) => ({ ownerId: a.id, preferred: a.preferred === true })),
+      ...(codex && this.now() < codex.expiresAt ? [{ ownerId: CODEX_LOGIN_ID, preferred: false }] : []),
+    ];
+  }
+
+  /** This account's newest quota reading from any provider on the pool. */
+  reading(ownerId: string): { snapshot: Record<string, unknown>; at: number } | undefined {
+    return this.readings.get(ownerId);
   }
 
   /** Every account with its rotation state and last known quota. Metadata only — no token leaves. */
@@ -506,8 +522,13 @@ export class ChatGptAdapter {
    * every account is cooling or already tried.
    */
   private async pick(conversation: string | undefined, tried: ReadonlySet<string> = new Set(), pin?: string): Promise<ChatGptCredential | "none" | null> {
-    const all = await this.accounts.credentials();
+    let all = await this.accounts.credentials();
     if (all.length === 0) return "none";
+    // `autoSwitch: false` with its one account's token lapsed: wait for the refresh, never use another.
+    if (this.pool.eligible(this.name, all).length === 0) {
+      await this.accounts.refreshDue();
+      all = this.accounts.peekCredentials();
+    }
     const rest = all.filter((c) => !tried.has(c.ownerId));
     const pinned = pinnedCredential(this.name, rest, pin, this.pool);
     if (pinned) {
@@ -532,14 +553,16 @@ export class ChatGptAdapter {
     if (all.length === 0) return new Error("no ChatGPT credentials: run `clauderipple login`, or sign in to the Codex CLI once");
     const usable = this.pool.pick(this.name, all) as ChatGptCredential | null;
     if (usable) return usable;
-    if (!spends) return all[0]!;
-    const open = all.find((c) => !this.pool.heldAccount(c.ownerId));
+    const allowed = this.pool.eligible(this.name, all);
+    if (allowed.length === 0) return new Error("ChatGPT: the selected account is not available, and automatic switching is off");
+    if (!spends) return allowed[0]!;
+    const open = allowed.find((c) => !this.pool.heldAccount(c.ownerId));
     return open ?? new Error("ChatGPT: every signed-in account has reached the usage cap set for it");
   }
 
   /** The soonest any account is back, and whether the owner's usage caps are part of why, for the message when all of them are out. */
   private restingNow(): { backMs?: number; capped?: "all" | "some" } {
-    const reports = this.pool.report(this.name, this.accounts.peekCredentials());
+    const reports = this.pool.report(this.name, this.pool.eligible(this.name, this.accounts.peekCredentials()));
     const cooling = reports.filter((r) => r.state === "cooling" && r.cooldownSeconds);
     const held = cooling.filter((r) => r.holdSeconds);
     return {
@@ -855,9 +878,9 @@ export class ChatGptAdapter {
     // Under a usage cap "room" means room under the cap, so an account the owner capped stays out.
     // A backend-capacity rest is not a quota rest: it keeps running to its own Retry-After.
     const current = this.accounts.peekCredentials().find((c) => c.id === tokens.id);
-    if (current && exhaustedForMs(parsed, this.now(), true, this.currentCap(tokens.ownerId)?.cap) === undefined && !this.pool.hasUsable(this.name, [current])) {
+    if (current && exhaustedForMs(parsed, this.now(), true, this.currentCap(tokens.ownerId)?.cap) === undefined && !this.pool.canServe(this.name, current)) {
       this.pool.clearQuotaRest(this.name, tokens.id);
-      if (this.pool.hasUsable(this.name, [current])) this.log.info(`chatgpt ${this.name}: account ${tokens.ownerId.slice(0, 8)} has room again; back in rotation`);
+      if (this.pool.canServe(this.name, current)) this.log.info(`chatgpt ${this.name}: account ${tokens.ownerId.slice(0, 8)} has room again; back in rotation`);
     }
     return parsed;
   }
