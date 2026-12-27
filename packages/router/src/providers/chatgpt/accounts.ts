@@ -249,6 +249,19 @@ export function updateChatGptAccount(home: string, id: string, change: { label?:
   });
 }
 
+/** Swap an account with its neighbour in the order accounts are tried. No field changes; past an end is a no-op. */
+export function moveChatGptAccount(home: string, id: string, direction: "up" | "down"): boolean {
+  return mutate(home, (accounts) => {
+    const index = accounts.findIndex((account) => account.id === id);
+    if (index < 0) return { result: false };
+    const other = index + (direction === "up" ? -1 : 1);
+    if (!accounts[other]) return { result: true };
+    const next = [...accounts];
+    [next[index], next[other]] = [next[other]!, next[index]!];
+    return { accounts: next, result: true };
+  });
+}
+
 export function removeChatGptAccount(home: string, id: string): boolean {
   return mutate(home, (accounts) => {
     const next = accounts.filter((account) => account.id !== id);

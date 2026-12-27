@@ -3791,6 +3791,86 @@ async function saveAnthropicRotation(name, provider, enabled, control, message) 
   } finally { control.disabled = false; }
 }
 
+const RESERVE_FIELDS = [["fiveHour", "providers.policyFiveHour"], ["weekly", "providers.policyWeekly"], ["newChatFiveHour", "providers.policyNewFiveHour"], ["newChatWeekly", "providers.policyNewWeekly"]];
+
+/** `accountPolicy` with only what differs from the defaults; null when nothing does. */
+function cleanAccountPolicy(policy) {
+  const out = {};
+  if (policy.autoSwitch === false) out.autoSwitch = false;
+  if (policy.priority && policy.priority !== "order") out.priority = policy.priority;
+  const reserve = Object.fromEntries(RESERVE_FIELDS.map(([key]) => [key, policy.reserve && policy.reserve[key]]).filter(([, value]) => value > 0));
+  if (Object.keys(reserve).length) out.reserve = reserve;
+  return Object.keys(out).length ? out : null;
+}
+
+async function saveAccountPolicy(name, patch) {
+  const next = clone(await latestConfig());
+  const policy = cleanAccountPolicy(patch(next.providers[name].accountPolicy || {}));
+  if (policy) next.providers[name].accountPolicy = policy;
+  else delete next.providers[name].accountPolicy;
+  const out = await configRequest(next);
+  currentConfig = next;
+  slotsLoaded = false;
+  clientsLoaded = false;
+  configSaved(out, t("providers.policySaved"));
+}
+
+/**
+ * When the router moves to another account, and which one. Controls save one at a time and are not
+ * redrawn after a save, so tabbing from one box to the next keeps the cursor.
+ */
+function accountPolicySection(name, provider) {
+  const policy = provider.accountPolicy || {};
+  const stored = () => (currentConfig && currentConfig.providers[name] && currentConfig.providers[name].accountPolicy) || {};
+  let queue = Promise.resolve();
+  const save = (patch, restore) => {
+    queue = queue.then(() => saveAccountPolicy(name, patch)).catch((error) => {
+      restore(stored());
+      toast(t("common.saveFailed"), true, error.message);
+    });
+  };
+  const label = (id, key) => el("label", { class: "cell-label", for: id, text: t(key) });
+
+  const auto = el("input", { type: "checkbox", id: "policy-auto", role: "switch", "aria-describedby": "policy-auto-help", checked: policy.autoSwitch !== false });
+  const priority = el("select", { id: "policy-priority" }, [selectOption("order", t("providers.policyOrder")), selectOption("most-remaining", t("providers.policyMostRemaining")), selectOption("reset-soonest", t("providers.policyResetSoonest"))]);
+  priority.value = policy.priority || "order";
+  const fields = [];
+  const sync = () => { for (const control of [priority, ...fields]) control.disabled = !auto.checked; };
+  auto.addEventListener("change", () => {
+    const value = auto.checked;
+    sync();
+    save((old) => ({ ...old, autoSwitch: value }), (old) => { auto.checked = old.autoSwitch !== false; sync(); });
+  });
+  priority.addEventListener("change", () => {
+    const value = priority.value;
+    save((old) => ({ ...old, priority: value }), (old) => { priority.value = old.priority || "order"; });
+  });
+
+  const reserveRows = RESERVE_FIELDS.map(([key, text]) => {
+    const id = `policy-${key}`;
+    const input = el("input", { class: "policy-percent", type: "number", id, min: "0", max: "90", step: "1", inputmode: "numeric", "aria-describedby": `${id}-error` });
+    input.value = String((policy.reserve && policy.reserve[key]) || 0);
+    const message = el("span", { class: "small bad-text", id: `${id}-error`, role: "alert" });
+    input.addEventListener("change", () => {
+      const value = Number(input.value);
+      const valid = /^\d+$/.test(input.value.trim()) && value <= 90;
+      message.textContent = valid ? "" : t("providers.policyInvalid");
+      input.setAttribute("aria-invalid", String(!valid));
+      if (!valid) return;
+      save((old) => ({ ...old, reserve: { ...old.reserve, [key]: value } }), (old) => { input.value = String((old.reserve && old.reserve[key]) || 0); });
+    });
+    fields.push(input);
+    return cell(label(id, text), [input, el("span", { "aria-hidden": "true", text: "%" })], [message]);
+  });
+  sync();
+
+  return section(t("providers.policyTitle"), [
+    cell(label("policy-auto", "providers.policyAutoSwitch"), el("label", { class: "switch" }, [auto, el("span")]), [el("span", { class: "cell-sub", id: "policy-auto-help", text: t("providers.policyAutoHelp") })]),
+    cell(label("policy-priority", "providers.policyNext"), priority),
+    ...reserveRows,
+  ], t("providers.policyHelp"));
+}
+
 /** The router names the current login and an unnamed added account in English; a label the user set is shown as is. */
 function claudeAccountLabel(account) {
   if (account.id === "current") return t("providers.anthropicCurrent");
@@ -3907,6 +3987,8 @@ function renderClaudeAccountRows(target, data, name, generation) {
     el("div", { class: "account-card-badges" }, accountPoolBadges({ ...data.current, preferred: choosable && leader === "current" && !data.current.paused })),
   ]) : null;
   if (currentRow && preferredIndex < 0) rows.push(currentRow);
+  // The preferred account is tried first wherever it stands, so only the others move among themselves.
+  const movable = stored.filter((account) => !account.preferred);
   for (const account of stored) {
     const unavailable = account.needsReauth || account.expiresAt <= Date.now();
     const rename = el("button", { class: "btn secondary compact", type: "button", text: t("common.edit") });
@@ -3927,7 +4009,8 @@ function renderClaudeAccountRows(target, data, name, generation) {
     const actions = [...accountPoolActions(account, async (change) => {
       await api(`/api/claude-accounts/${encodeURIComponent(account.id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(change) });
       await refreshClaudeAccountPanel(name);
-    }), rename, remove];
+    }), ...(stored.length > 1 ? accountMoveButtons(`/api/claude-accounts/${encodeURIComponent(account.id)}`, account, claudeAccountLabel(account),
+      account.preferred || account === movable[0], account.preferred || account === movable[movable.length - 1], () => refreshClaudeAccountPanel(name)) : []), rename, remove];
     if (unavailable) {
       const reauth = el("button", { class: "btn secondary compact", type: "button", text: t("providers.reauthAction") });
       reauth.addEventListener("click", () => openClaudeAccountConsent(name, account.id));
@@ -4177,6 +4260,8 @@ function anthropicAccountsPanel(name, provider) {
       // Said once for every account added here, rather than under each of them.
       el("p", { class: "group-footer", text: t("providers.addedAccountHelp") }),
     ]),
+    // The policy only acts on a rotating pool; with rotation off the notice above says why.
+    provider.accountPool ? accountPolicySection(name, provider) : null,
   ]);
   queueMicrotask(() => void refreshClaudeAccountPanel(name));
   return panel;
@@ -4283,6 +4368,7 @@ async function patchChatgptAccount(name, id, change, applied) {
 function renderChatgptAccountRows(target, data, name, generation) {
   if (generation !== providerDetailGeneration) return;
   const accounts = Array.isArray(data.accounts) ? data.accounts : [];
+  const stored = accounts.filter((account) => account.source !== "codex");
   const rows = accounts.map((account) => {
     const own = account.source !== "codex";
     const actions = [];
@@ -4309,7 +4395,9 @@ function renderChatgptAccountRows(target, data, name, generation) {
       // One whole percent for both windows, typed in the row; "remove cap" is back to 100%, as before.
       const cap = el("button", { class: "btn secondary compact", type: "button", text: account.usageCap ? t("providers.chatgptCapEdit", { cap: account.usageCap }) : t("providers.chatgptCapSet") });
       cap.addEventListener("click", () => openAccountEdit(target, name, "cap", account.id, account.usageCap ? String(account.usageCap) : ""));
-      actions.push(cap, rename, remove);
+      const moves = stored.length > 1 ? accountMoveButtons(`/api/chatgpt-accounts/${encodeURIComponent(account.id)}`, account, account.label,
+        account === stored[0], account === stored[stored.length - 1], () => refreshChatgptAccountPanel(name)) : [];
+      actions.push(cap, ...moves, rename, remove);
     }
     const capEdit = own ? accountEditOf(name, "cap", account.id) : null;
     // Ends this field's edit only: another account's draft, or this one opened again, is not what was saved.
@@ -4354,6 +4442,31 @@ function renderChatgptAccountRows(target, data, name, generation) {
   setAccountRows(target, rows.length ? rows : [el("div", { class: "account-empty", text: t("providers.chatgptNoAccounts") })]);
   const countNode = $("#chatgpt-account-count");
   if (countNode) countNode.textContent = t("providers.chatgptAccountCount", { count: accounts.length });
+}
+
+/**
+ * "Move up" and "Move down" for one stored account. The order is the order accounts are tried.
+ * After the redraw the cursor returns to the button just used, or its twin at an end of the list.
+ */
+function accountMoveButtons(url, account, label, atTop, atBottom, refresh) {
+  const buttonId = (direction) => `account-move-${direction}-${account.id}`;
+  const buttons = [["up", "providers.moveUp", atTop], ["down", "providers.moveDown", atBottom]].map(([direction, key, atEnd]) => {
+    const button = el("button", { class: "btn secondary compact", type: "button", id: buttonId(direction), text: t(key), "aria-label": `${t(key)}: ${label}` });
+    button.disabled = atEnd;
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        await api(url, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ move: direction }) });
+        await refresh();
+        const same = document.getElementById(buttonId(direction));
+        const target = same && !same.disabled ? same : document.getElementById(buttonId(direction === "up" ? "down" : "up"));
+        if (target) target.focus();
+      } catch (error) { toast(t("common.actionFailed"), true, error.message); }
+      finally { button.disabled = atEnd; }
+    });
+    return button;
+  });
+  return buttons;
 }
 
 let googleLoginBusy = false;
@@ -4501,7 +4614,7 @@ async function refreshChatgptAccountPanel(name) {
   catch (error) { if (generation === providerDetailGeneration) accountRowsFailed(target, error); }
 }
 
-function chatgptAccountsPanel(name) {
+function chatgptAccountsPanel(name, provider) {
   const add = el("button", { class: "cell-button account-add", type: "button", text: t("providers.addChatgptAccount") });
   add.disabled = chatgptLoginBusy;
   const waiting = el("p", { class: "group-footer", text: chatgptLoginBusy ? t("providers.chatgptAddWaiting") : "" });
@@ -4517,6 +4630,7 @@ function chatgptAccountsPanel(name) {
       el("p", { class: "group-footer", text: t("providers.chatgptOwnHelp") }),
       el("p", { class: "group-footer", text: t("providers.chatgptCapHelp") }),
     ]),
+    accountPolicySection(name, provider),
   ]);
   queueMicrotask(() => void refreshChatgptAccountPanel(name));
   return panel;
@@ -4813,7 +4927,7 @@ function renderProviderDetail() {
   ]);
   let content;
   if (providerDetailTab === "accounts" && provider.type === "anthropic" && provider.auth === "claude-code") content = anthropicAccountsPanel(name, provider);
-  else if (providerDetailTab === "accounts" && provider.type === "chatgpt") content = chatgptAccountsPanel(name);
+  else if (providerDetailTab === "accounts" && provider.type === "chatgpt") content = chatgptAccountsPanel(name, provider);
   else if (providerDetailTab === "accounts" && provider.type === "google" && provider.auth === "antigravity") content = googleAccountsPanel(name);
   else if (providerDetailTab === "accounts" && isKeyProvider(provider)) content = keyAccountsPanel(name);
   else if (providerDetailTab === "models") content = providerModelsPanel(name, provider);
