@@ -162,7 +162,7 @@ function mutate<T>(home: string, change: (accounts: ChatGptAccount[]) => { accou
 }
 
 /** Same person in the same workspace. A missing email on either side counts as a match. */
-function sameIdentity(a: { accountId: string; email?: string }, b: { accountId: string; email?: string }): boolean {
+export function sameIdentity(a: { accountId: string; email?: string }, b: { accountId: string; email?: string }): boolean {
   if (a.accountId !== b.accountId) return false;
   return !a.email || !b.email || a.email.toLowerCase() === b.email.toLowerCase();
 }
