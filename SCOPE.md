@@ -15,3 +15,8 @@ stickiness, failover on 429/401, pause, "use first", ChatGPT usage cap). This fo
 
 Kept from ClaudeRipple on purpose: a conversation stays on its account while that account is usable (prompt
 cache), instead of the plugin's single active account for everything.
+
+# Jev via Command Code v1.0
+1. Select and persist Command Code in the Jev source selector, keeping existing defaults.
+2. Use the connected subscription for effort judging and the existing Jev test without new login, keys or secret copies.
+3. Test missing account and failure fallback, existing sources and UI. No live changes.

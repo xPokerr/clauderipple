@@ -116,7 +116,9 @@
     const el = document.createElement('span')
     el.style.display = inline ? 'inline' : 'block'
     el.style.whiteSpace = p.wrap === 'wrap' ? 'pre-wrap' : 'pre'
-    if (p.wrap && p.wrap.startsWith('truncate')) { el.style.overflow = 'hidden'; el.style.textOverflow = 'ellipsis'; el.style.minWidth = '0' }
+    if (p.wrap && (p.wrap.startsWith('truncate') || p.wrap === 'clip')) { el.style.overflow = 'hidden'; el.style.textOverflow = p.wrap === 'clip' ? 'clip' : 'ellipsis'; el.style.minWidth = '0' }
+    if (p.size === 'caption') { el.style.fontSize = '11px'; el.style.lineHeight = '14px' }
+    if (p.weight === 'semibold') el.style.fontWeight = '650'
     if (p.color) el.style.color = color(p.color, t)
     if (p.dimColor) el.style.color = t.dim
     if (p.backgroundColor) el.style.backgroundColor = color(p.backgroundColor, t)
@@ -137,7 +139,14 @@
     const b = document.createElement('button')
     b.type = 'button'
     b.title = 'key: ' + (p.key ?? p.label)
-    const label = p.label ?? (node.children || []).filter(c => typeof c === 'string').join('')
+    const children = (node.children || []).flat(Infinity)
+    if (p.plain && children.some(c => c?.type === 'Box' || c?.type === 'Svg' || c?.type === 'Image')) {
+      apply(b, { display: 'flex', flexShrink: 0, font: 'inherit', color: 'inherit', background: 'none', border: 'none', padding: '0' })
+      if (p.label) b.setAttribute('aria-label', p.label)
+      for (const c of children) { const d = draw(c, t, scope, prefix); if (d) b.appendChild(d) }
+      return b
+    }
+    const label = p.label ?? children.filter(c => typeof c === 'string').join('')
     apply(b, { display: 'flex', flexShrink: 0, alignItems: 'center', justifyContent: 'center', gap: '6px', font: 'inherit', fontSize: '12px', lineHeight: '17px', whiteSpace: 'nowrap', borderRadius: '5px', border: 'none', cursor: 'default', color: p.dimColor ? t.dim : t.ink, background: 'transparent', padding: '0 6px', maxWidth: '100%' })
     b.id = 'e' + ++uid
     if (!p.plain || p.role === 'dismiss') {

@@ -37,7 +37,7 @@ import { AGENTS_W, CELL_PX, DEPTH, countedWidth, ICON_PX, METER_H, METER_W, MUTE
 import { lookOf } from './look'
 import type { Word } from './look'
 import type { Sea, Tone } from './art'
-import { CLOSE_CELLS, capsule, closeButton, hoverLight, lift, lit, pic, pill, press, rowsOf, segmented, signal, word, wordCells } from './kit'
+import { CLOSE_CELLS, capsule, closeButton, hoverLight, lift, lit, pic, pill, press, rowsOf, segmentCells, segmented, signal, word, wordCells } from './kit'
 import { textButton } from './parts'
 import { DISPLAY, displayText } from './display'
 import type { Els } from './parts'
@@ -628,13 +628,12 @@ function figureCells(percent: number): number {
 
 /**
  * How much each window takes, widest first; the row takes the first that fits all its groups.
- * `gauge`: name, bar, figure. `figures`: name and figure. `compact`: a group's figures alone,
- * "1 / 88 / 2%" in its windows' order (the menu-bar and old footer idiom), each in its own tone, the
- * names and resets in the group's tip. At ~100 columns four providers fit only compact
- * (2026-10-15: Claude, GPT, Gemini and Go took ~207 cells as gauges against 96).
+ * `gauge`: name, bar, figure and any forecast. `figures`: no bar. `labels`: no inline forecast,
+ * so the names still fit when the forecasts don't. `compact`: a group's figures alone,
+ * "1 / 88 / 2%" in its windows' order, each in its own tone, the names and resets in the group's tip.
  */
-type LimitDensity = 'gauge' | 'figures' | 'compact'
-const DENSITIES: readonly LimitDensity[] = ['gauge', 'figures', 'compact']
+type LimitDensity = 'gauge' | 'figures' | 'labels' | 'compact'
+const DENSITIES: readonly LimitDensity[] = ['gauge', 'figures', 'labels', 'compact']
 
 /**
  * The slot a window's pace forecast takes after its figure ("~2시간"): the widest it can read as
@@ -644,10 +643,12 @@ function exhaustCells(lang: Lang): number {
   return Math.ceil(Math.max(...exhaustShortWidest(lang).map(textPx)) / CELL_PX) + 1
 }
 
+const inlineExhaust = (item: LimitItem, density: LimitDensity, now: number) =>
+  density === 'gauge' || density === 'figures' ? exhaustLeft(item, now) : null
+
 /**
  * Cells one window takes at a density (compact: its number's slot and the separator after it). A
- * window with a pace forecast takes the forecast's slot too (gauge and figures; compact has only
- * its tone), which is why the clock is asked for: the forecast ends when its moment passes.
+ * window with a pace forecast takes its slot in gauge and figures, until the forecast expires.
  */
 export function limitItemCells(item: LimitItem, density: LimitDensity, lang: Lang, now: number): number {
   // A figure's slot and the " / " after it, in fractions of a cell: summed per group, then rounded up.
@@ -655,7 +656,7 @@ export function limitItemCells(item: LimitItem, density: LimitDensity, lang: Lan
   if (density === 'compact') return textPx('00 / ') / CELL_PX
   // The slot is the parts as drawn: FACT_GAP between them, and one to spare for a type wider than the estimate.
   const name = textPx(limitItemName(item, lang)) / CELL_PX + FACT_GAP * 2
-  return name + (density === 'gauge' ? BAR_W / CELL_PX + FACT_GAP : 0) + figureCells(item.percent) + (exhaustLeft(item, now) === null ? 0 : exhaustCells(lang))
+  return name + (density === 'gauge' ? BAR_W / CELL_PX + FACT_GAP : 0) + figureCells(item.percent) + (inlineExhaust(item, density, now) === null ? 0 : exhaustCells(lang))
 }
 
 /**
@@ -673,7 +674,7 @@ function limitItemDrawn(el: Els, frame: Frame, item: LimitItem, key: string, tip
   const { Text } = el
   const tone = limitItemTone(item, frame.now)
   const name = limitItemName(item, frame.lang)
-  const left = exhaustLeft(item, frame.now)
+  const left = inlineExhaust(item, density, frame.now)
   return drawnFact(
     el,
     key,
@@ -765,37 +766,60 @@ function forecastTips(groups: readonly LimitGroup[], numbered: (g: LimitGroup) =
  * `onPress`: the row is a button (the limits pane); pressed it says so in the tip place, and each
  * window's own tip (its name and reset) gives way to that one.
  */
+function limitsCardText(groups: readonly LimitGroup[], numbered: (g: LimitGroup) => boolean, frame: Frame, cols: number): string {
+  const { lang, now } = frame
+  const title = t(lang, 'band.tipLimits')
+  const usage = t(lang, 'band.tipLimitsUsage')
+  const forecasts = groups.flatMap(group => group.items.flatMap(item => {
+    const left = exhaustLeft(item, now)
+    return left === null ? [] : [{ group, item, left }]
+  })).sort((a, b) => a.left - b.left)
+  const picked = new Map<LimitGroup, string[]>()
+  let text = usage
+  for (const { group, item, left } of forecasts) {
+    const entries = picked.get(group) ?? []
+    picked.set(group, [...entries, limitItemName(item, lang) + ' ' + exhaustShort(left, lang)])
+    const list = [...picked].map(([g, windows]) => limitGroupName(g, numbered(g)) + ': ' + windows.join(', ')).join(' · ')
+    const candidate = usage + ' · ' + t(lang, 'band.tipLimitsPace', { forecasts: list })
+    if (tipWidth(title, candidate) > cols) break
+    text = candidate
+  }
+  return text
+}
+
 function limitsRowDrawn(el: Els, frame: Frame, view: DashboardView, budget: number, onPress?: () => void): { node: RenderNode; tips: { key: string; text: string }[] } | null {
-  const { Box } = el
+  const { Box, Button } = el
   const plan = limitsRowPlan(frame, view, budget, !!onPress)
   if (!plan) return null
   const { groups, numbered, density, save, first, width } = plan
+  // VS Code draws a card Button's label alone, so keep its existing overlay there.
+  const card = frame.surface === 'desktop' ? onPress : undefined
   const drawn =groups.map(g => limitGroupDrawn(el, frame, g, limitGroupName(g, numbered(g)), save && first(g), density))
   const children: RenderNode[] = []
   drawn.forEach((d, i) => {
     if (i > 0) children.push(rule(el, frame, 'limits-' + groups[i]!.key))
     children.push(d.node)
   })
-  // Pressable, the row is lit under the pointer exactly as the band's other buttons are (the route,
-  // the effort and context chips): its own Box carries the skin's light, with a fact's air either
-  // side, and the press is laid over it. The light first sat in an empty absolute Box laid over the
-  // row so its edge could not grow the row; the app never drew it, and the row showed no box under
-  // the pointer where every other control did (the owner, 2026-10-29). A bordered host Box adds
-  // 8 px above and below unless paddingY is set, so it is set to none, and the row starts its
-  // round edge's two pixels higher, so the band stays the height it was. The figures start where
-  // they did: the row's own air is taken from the indent before it.
+  // The plain Button takes its size from the lit card itself; keep its padding and edge in flow.
   const lit = onPress ? { ...hoverLight(frame, tipScope('limits-open')), paddingX: PRESS_PAD, paddingY: 0 } : {}
+  const row = (
+    <Box key="limits-row" position={card ? undefined : 'relative'} flexDirection="row" alignItems="center" columnGap={LIMITS_GAP} flexShrink={0} {...lit}>
+      {children}
+      {!card && onPress ? press(el, 'limits-open', (width(groups) + PRESS_PAD * 2) * CELL_PX, onPress) : null}
+    </Box>
+  )
   return {
     node: (
       <Box key="band-limits" flexDirection="row" alignItems="center" paddingLeft={onPress ? SIGNAL_CELLS - PRESS_PAD : SIGNAL_CELLS} paddingTop={onPress ? LIMITS_TOP - LIGHT_EDGE : LIMITS_TOP}>
-        <Box key="limits-row" position="relative" flexDirection="row" alignItems="center" columnGap={LIMITS_GAP} flexShrink={0} {...lit}>
-          {children}
-          {onPress ? press(el, 'limits-open', (width(groups) + PRESS_PAD * 2) * CELL_PX, onPress) : null}
-        </Box>
+        {/* Keep the first row's positioned route from covering the card's top edge. */}
+        {card ? lift(el) : null}
+        {card ? <Button key="limits-open" plain label={t(frame.lang, 'limits.title')} onPress={() => card()}>{row}</Button> : row}
       </Box>
     ),
     tips: onPress
-      ? [{ key: 'limits-open', text: [t(frame.lang, 'band.limitsOpen'), ...forecastTips(groups, numbered, frame)].join(' · ') }]
+      ? [{ key: 'limits-open', text: frame.surface === 'desktop'
+        ? limitsCardText(groups, numbered, frame, budget + SIGNAL_CELLS)
+        : [t(frame.lang, 'band.limitsOpen'), ...forecastTips(groups, numbered, frame)].join(' · ') }]
       : drawn.flatMap(d => d.tips),
   }
 }
@@ -943,7 +967,7 @@ function routeDrawn(el: Els, frame: Frame, view: DashboardView, actions: BandAct
  * pointer could never be over it), so each tip reveals through its own `hover.scope`, which the
  * fact's or control's hover lights.
  */
-function whyDrawn(el: Els, frame: Frame, tips: { key: string; text: string; at?: number }[], at: number, right: number): RenderNode[] {
+function whyStrip(el: Els, frame: Frame, tips: { key: string; text: string; at?: number }[], at: number, right: number): RenderNode[] {
   const { Box, Text } = el
   // Placed Box offsets are whole cells; a tip starts at the first cell past the glyph and the effort,
   // or past its own fact when that is a button.
@@ -959,6 +983,38 @@ function whyDrawn(el: Els, frame: Frame, tips: { key: string; text: string; at?:
       </Box>
     </Box>
   ))
+}
+
+type CardTip = { key: string; title: string; text: string; at: number; cells: number; fromRight?: boolean; beside?: boolean; top: number }
+const TIP_PAD = 1.25
+const FIRST_TIP = PAD_Y * ROW_PX / 2 + ROW_H / 2
+const LIMITS_TIP = PAD_Y * ROW_PX / 2 + ROW_H + LIMITS_TOP * ROW_PX / 2 + ROW_PX / 2
+const MENU_TIP = PAD_Y * ROW_PX / 2 + ROW_H + ROW_PX / 2 + ROW_H / 2
+const tipWidth = (title: string, text: string) => (labelPx(title, 12) * 1.08 + labelPx(text ? ' · ' + text : '', 12) + 2) / CELL_PX + TIP_PAD * 2
+
+function whyDrawn(el: Els, frame: Frame, tips: CardTip[], cols: number, pinned: boolean): RenderNode[] {
+  const { Box, Text } = el
+  const { ink, accent, ...plate } = lookOf(frame).tooltip
+  // Unkeyed, absolute and paint-only: the trigger owns the scope and controls underneath retain their presses.
+  return tips.map(({ key, title, text, at, cells, fromRight, beside, top }) => {
+    const width = Math.min(cols, tipWidth(title, text))
+    const max = Math.floor(cols - width)
+    const past = Math.ceil(at + cells + 0.5)
+    const before = Math.floor(at - width - 0.5)
+    const preferRight = (!fromRight && past <= max) || before < 0
+    const end = beside && !preferRight ? at - 0.5 : !beside && fromRight ? at + cells : null
+    const start = end !== null ? 0 : beside ? past : Math.round(at)
+    return (
+      <Box position="absolute" top={rowsOf(top + (pinned ? PIN_ROW_PX : 0) - ROW_PX / 2)}
+        left={end === null ? PAD_X + Math.max(0, Math.min(max, start)) : undefined}
+        right={end === null ? undefined : PAD_X + Math.max(0, Math.min(max, Math.round(cols - end)))}
+        display="none" hover={{ scope: tipScope(key), display: 'flex' }} borderStyle="round" paddingX={TIP_PAD} paddingY={0.15} overflow="hidden" {...plate}>
+        <Text size="caption" wrap="clip" color={ink}>
+          <Text weight="semibold" color={accent}>{title}</Text>{text ? ' · ' + text : ''}
+        </Text>
+      </Box>
+    )
+  })
 }
 
 /** A thin rule between the band's groups. */
@@ -1033,13 +1089,16 @@ function controlsDrawn(el: Els, frame: Frame, view: DashboardView, actions: Band
   return out
 }
 
+const EFFORT_MENU_GAP = 2
+const effortOptions = (frame: Frame) => EFFORTS.map(value => ({ value, label: effortName(value, frame.lang), ...(frame.surface === 'desktop' ? { scope: tipScope('pick-' + value) } : {}) }))
+
 function effortMenuDrawn(el: Els, frame: Frame, view: DashboardView, actions: BandActions): RenderNode {
   const { Box } = el
   const current = view.effort.mode === 'manual' || view.effort.mode === 'off' ? view.effort.level : null
   return (
-    <Box key="effort-menu" flexDirection="row" alignItems="center" flexWrap="wrap" columnGap={2} rowGap={1} paddingTop={1} paddingLeft={SIGNAL_CELLS}>
-      {word(el, frame, 'pick-auto', view.auto, t(frame.lang, 'band.auto'), actions.toggleAuto)}
-      {segmented(el, frame, 'pick', EFFORTS.map(effort => ({ value: effort, label: effortName(effort, frame.lang) })), current, effort => actions.pickEffort(effort), 'violet', DEPTH)}
+    <Box key="effort-menu" flexDirection="row" alignItems="center" flexWrap="wrap" columnGap={EFFORT_MENU_GAP} rowGap={1} paddingTop={1} paddingLeft={SIGNAL_CELLS}>
+      {word(el, frame, 'pick-auto', view.auto, t(frame.lang, 'band.auto'), actions.toggleAuto, false, frame.surface === 'desktop' ? tipScope('pick-auto') : undefined)}
+      {segmented(el, frame, 'pick', effortOptions(frame), current, effort => actions.pickEffort(effort), 'violet', DEPTH)}
     </Box>
   )
 }
@@ -1183,6 +1242,44 @@ function bandDrawn(el: Els, frame: Frame, view: DashboardView, actions: BandActi
   // Handoff names itself in its pill: no tip of its own.
   for (const c of controls) if (c.key !== 'handoff') tips.push({ key: c.key, text: c.tip })
   if (actions.hide) tips.push({ key: 'hide', text: t(frame.lang, 'band.hideBand') })
+  const cards: CardTip[] = []
+  if (frame.surface === 'desktop') {
+    const L = frame.lang
+    const second = limitsRow ? LIMITS_TIP : view.effortMenu ? MENU_TIP : undefined
+    const top = second ?? FIRST_TIP
+    const beside = second === undefined
+    const labels: Record<string, Parameters<typeof t>[1]> = {
+      effort: 'band.effort', mode: 'band.mode', context: 'band.context', cache: 'band.cache',
+      limit: 'band.tipLimits', 'limits-open': 'band.tipLimits', auto: 'band.auto', warm: 'band.warm',
+      agents: 'band.agents', compact: 'band.compact', clear: 'band.clear', settings: 'band.settings', hide: 'band.hideBand',
+    }
+    let at = SIGNAL_CELLS + DRAWN_GAP
+    for (const f of [effort, ...facts]) {
+      if (f.tip) cards.push({ key: f.key, title: t(L, labels[f.key]!), text: f.tip, at, cells: f.cells, top, beside })
+      at += f.cells + DRAWN_GAP + (f === effort && ruled && facts.length ? RULE_CELLS + DRAWN_GAP : 0)
+    }
+    if (limitsRow) for (const tip of limitsRow.tips) {
+      cards.push({ ...tip, title: t(L, 'band.tipLimits'), at: SIGNAL_CELLS - (actions.toggleLimits ? PRESS_PAD : 0), cells: 0, top: FIRST_TIP })
+    }
+    at = cols - close - controls.reduce((sum, c) => sum + c.cells + 0.15, 0) + (actions.hide ? 0 : 0.15)
+    for (const c of controls) {
+      if (c.key !== 'handoff') cards.push({ key: c.key, title: t(L, labels[c.key]!), text: c.tip, at, cells: c.cells, fromRight: true, top, beside })
+      at += c.cells + 0.15
+    }
+    if (actions.hide) cards.push({ key: 'hide', title: t(L, 'band.hideBand'), text: '', at: cols - close, cells: close, fromRight: true, top, beside })
+    if (view.effortMenu) {
+      const auto = controls.find(c => c.key === 'auto')!
+      cards.push({ key: 'pick-auto', title: t(L, 'band.auto'), text: auto.tip, at: SIGNAL_CELLS, cells: auto.cells, top, beside: !limitsRow })
+      const options = effortOptions(frame)
+      const widths = segmentCells(options.map(o => o.label))
+      at = SIGNAL_CELLS + auto.cells + EFFORT_MENU_GAP
+      if (at + widths.reduce((a, b) => a + b, 0) > cols) at = SIGNAL_CELLS
+      options.forEach((o, i) => {
+        cards.push({ key: 'pick-' + o.value, title: o.label, text: t(L, 'settings.sayManual'), at, cells: widths[i]!, top, beside: !limitsRow })
+        at += widths[i]!
+      })
+    }
+  }
   const glyph = (
     <Box key="band-signal" width={SIGNAL_CELLS} flexShrink={0} alignItems="center">
       {signal(el, frame, 'band-' + mood.signal + (mood.percent ?? '') + (mood.dim ? '-dim' : ''), mood.signal, 'ClaudeRipple', BAND_SIGNAL, mood.percent, mood.dim)}
@@ -1209,7 +1306,7 @@ function bandDrawn(el: Els, frame: Frame, view: DashboardView, actions: BandActi
         </Box>
       ) : null}
       <Box key="band-free" flexGrow={1} flexShrink={1} minWidth={0} />
-      {whyDrawn(el, frame, tips, SIGNAL_CELLS + DRAWN_GAP + effort.cells + DRAWN_GAP, controlCells + close + 0.5)}
+      {frame.surface !== 'desktop' ? whyStrip(el, frame, tips, SIGNAL_CELLS + DRAWN_GAP + effort.cells + DRAWN_GAP, controlCells + close + 0.5) : null}
       <Box key="band-controls" flexDirection="row" alignItems="center" columnGap={0.15} flexShrink={0} marginLeft={0.5}>
         {controls.map(c => c.node)}
         {actions.hide ? closeButton(el, frame, 'hide', t(frame.lang, 'band.hideBand'), () => actions.hide!(), tipScope('hide')) : null}
@@ -1224,7 +1321,7 @@ function bandDrawn(el: Els, frame: Frame, view: DashboardView, actions: BandActi
     rows: (view.effortMenu ? (limitsRow ? 4.6 : 3.4) : limitsRow ? 3 : 1.8) + (pinned ? rowsOf(PIN_ROW_PX) : 0),
     paddingX: PAD_X,
     paddingY: PAD_Y,
-    children: [...(pinned ? [pinRowDrawn(el, frame, view, actions, cols)] : []), row, ...(limitsRow ? [limitsRow.node] : []), view.effortMenu ? effortMenuDrawn(el, frame, view, actions) : ''],
+    children: [...(pinned ? [pinRowDrawn(el, frame, view, actions, cols)] : []), row, ...(limitsRow ? [limitsRow.node] : []), view.effortMenu ? effortMenuDrawn(el, frame, view, actions) : '', ...whyDrawn(el, frame, cards, cols, pinned)],
   })
 }
 
