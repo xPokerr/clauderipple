@@ -254,7 +254,7 @@ export type AnthropicProvider = ProviderLabel & {
    * native providers remain OpenAI-ingress-only and never start intercepting Claude traffic.
    */
   accountPool?: boolean;
-  /** Only with `accountPool`. */
+  /** Only with auth "claude-code". Inactive while `accountPool` is off, so it survives turning rotation off and on. */
   accountPolicy?: AccountPolicy;
   models?: ProviderModel[];
   /** Show this provider's quota in the status bar's limits row. Default true (ignored when unreadable). */
@@ -1049,7 +1049,7 @@ export function validate(c: Config): string[] {
     }
     const policy = (p as { accountPolicy?: unknown }).accountPolicy;
     if (policy !== undefined) {
-      if (p.type !== "chatgpt" && !(p.type === "anthropic" && p.accountPool === true)) errors.push(`provider ${name}: accountPolicy needs a chatgpt provider or an anthropic one with accountPool`);
+      if (p.type !== "chatgpt" && !(p.type === "anthropic" && p.auth === "claude-code")) errors.push(`provider ${name}: accountPolicy needs a chatgpt provider or an anthropic one with auth "claude-code"`);
       else if (!validAccountPolicy(policy)) errors.push(`provider ${name}: accountPolicy must contain autoSwitch?: boolean, priority?: "order"|"most-remaining"|"reset-soonest", reserve?: { fiveHour?, weekly?, newChatFiveHour?, newChatWeekly?: whole number 0..90 }`);
     }
     if (p.type === "anthropic-compatible") {

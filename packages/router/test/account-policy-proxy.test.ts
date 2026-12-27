@@ -8,8 +8,9 @@ import os from "node:os";
 import path from "node:path";
 import tls from "node:tls";
 
+import { startAdmin } from "../src/admin.ts";
 import { CertStore } from "../src/certs.ts";
-import { DEFAULTS, type AccountPolicy, type Config } from "../src/config.ts";
+import { ConfigStore, DEFAULTS, type AccountPolicy, type Config } from "../src/config.ts";
 import { UpstreamHealth } from "../src/health.ts";
 import { Logger } from "../src/log.ts";
 import { saveClaudeOAuthAccount, updateClaudeAccount } from "../src/providers/anthropic-accounts.ts";
@@ -56,6 +57,7 @@ async function rig(t: TestContext, provider: Config["providers"][string], model:
   });
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
 
+  const fetch_ = globalThis.fetch;
   // Usage lookups and the Codex backend; nothing leaves this process.
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input));
@@ -84,8 +86,9 @@ async function rig(t: TestContext, provider: Config["providers"][string], model:
     routes: { "claude-opus-4-8": { provider: "p", model } },
     direct: [],
   };
+  let source = (): Config => cfg;
   const proxy = new Proxy({
-    config: () => cfg,
+    config: () => source(),
     log: new Logger(path.join(home, "router.log"), 1e6, 1, false),
     certs: new CertStore(home),
     health: new UpstreamHealth(() => 100, () => {}),
@@ -123,7 +126,41 @@ async function rig(t: TestContext, provider: Config["providers"][string], model:
   };
 
   const setPolicy = (accountPolicy: AccountPolicy): void => { cfg.providers = { p: { ...provider, accountPolicy } as Config["providers"][string] }; };
-  return { home, proxy, sent, used, refused, send, setPolicy, log: () => readLogged(path.join(home, "router.log")) };
+  /** From here on the router reads `file` as the live router does, and the admin API saves into it. */
+  const fromDisk = async () => {
+    const file = path.join(home, "config.json");
+    fs.writeFileSync(file, JSON.stringify({ ...cfg, admin: { port: 0 } }));
+    const errors: string[] = [];
+    const store = new ConfigStore(file, (_config, found) => errors.push(...found));
+    source = () => store.get();
+    const previousSettings = process.env.CLAUDE_SETTINGS_PATH;
+    process.env.CLAUDE_SETTINGS_PATH = path.join(home, "claude-settings.json");
+    const admin = await startAdmin({
+      config: source,
+      configFile: file,
+      log: new Logger(null, 1e6, 1, false),
+      stats: () => ({ inFlight: 0, messagesInFlight: 0, started: 0, completed: 0, failed: 0 }),
+      health: () => 0,
+      version: "0.0.0-test",
+      requests: new RequestLog(path.join(home, "admin-requests.jsonl")),
+      claudeCodeCredentialReaders: { keychain: () => null, credentialsFile: () => null },
+    });
+    t.after(() => {
+      admin.close();
+      if (previousSettings === undefined) delete process.env.CLAUDE_SETTINGS_PATH; else process.env.CLAUDE_SETTINGS_PATH = previousSettings;
+    });
+    /** What a dashboard save does: read the config, change the provider, PUT it all back. */
+    const put = async (change: (provider: Record<string, unknown>) => void): Promise<number> => {
+      const url = `http://127.0.0.1:${admin.port}/api/config`;
+      const next = await (await fetch_(url)).json() as { providers: Record<string, Record<string, unknown>> };
+      change(next.providers.p!);
+      const res = await fetch_(url, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(next) });
+      await res.text();
+      return res.status;
+    };
+    return { put, errors, saved: () => JSON.parse(fs.readFileSync(file, "utf8")).providers.p as Record<string, unknown> };
+  };
+  return { home, proxy, sent, used, refused, send, setPolicy, fromDisk, log: () => readLogged(path.join(home, "router.log")) };
 }
 
 const CLAUDE: Config["providers"][string] = { type: "anthropic", auth: "claude-code", accountPool: true, models: [{ id: "claude-opus-5" }] };
@@ -188,4 +225,23 @@ test("Claude: autoSwitch off with the preferred account's token lapsed and unref
   r.setPolicy({ autoSwitch: false });
   assert.equal(await r.send(), 503);
   assert.deepEqual(r.sent, []);
+});
+
+test("Claude: a saved policy applies from disk without a restart and survives turning rotation off and on", async (t) => {
+  const r = await claudeRig(t);
+  const [first, second] = r.tokens;
+  r.used.set(first, 95);
+  r.used.set(second, 10);
+  await r.prime();
+  const disk = await r.fromDisk();
+  assert.equal(await r.send(), 200);
+  assert.equal(await disk.put((p) => { p.accountPolicy = { reserve: { fiveHour: 20 } }; }), 200);
+  assert.equal(await r.send(), 200);
+  assert.deepEqual(r.sent, [first, second]);
+  assert.equal(await disk.put((p) => { delete p.accountPool; }), 200);
+  assert.deepEqual(disk.saved().accountPolicy, { reserve: { fiveHour: 20 } });
+  assert.equal(await disk.put((p) => { p.accountPool = true; }), 200);
+  assert.equal(await disk.put((p) => { p.auth = "api-key"; delete p.accountPool; }), 400);
+  assert.equal(disk.saved().auth, "claude-code");
+  assert.deepEqual(disk.errors, []);
 });

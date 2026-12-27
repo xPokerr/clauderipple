@@ -553,6 +553,25 @@ test('an older provider form leaves the latest auth key and first pooled credent
   assert.deepEqual(ui.h.errors, []);
 });
 
+test('saving a Claude or ChatGPT provider keeps its latest account policy; a switch to an API key drops it', async () => {
+  const policy = { priority: 'most-remaining', reserve: { weekly: 10 } };
+  for (const [type, auth, to] of [['anthropic', 'claude-code'], ['anthropic', 'claude-code', 'api-key'], ['chatgpt', 'own']] as const) {
+    const fixture = saveFixture();
+    fixture.providers.p = { type, auth, models: [{ id: 'one' }] };
+    const ui = providerSaveHarness(fixture); ui.open();
+    // Set on the Accounts tab after this form was opened.
+    Object.assign(ui.h.latest.providers.p!, { accountPolicy: policy });
+    if (to) {
+      const select = ui.h.root!.find(node => node.tag === 'select' && node.find(option => option.value === 'api-key') !== undefined)!;
+      select.value = to; await select.emit('change');
+    }
+    await ui.save();
+    const saved = ui.h.writes[0]!.providers.p as SavedProvider & { accountPolicy?: unknown };
+    assert.deepEqual(saved.accountPolicy, to ? undefined : policy, `${type} ${to ?? auth}`);
+    assert.equal(saved.auth, to ?? auth);
+  }
+});
+
 test('saving a compatible provider keeps its latest unedited capability fields', async () => {
   const ui = providerSaveHarness(); ui.open();
   ui.h.latest.providers.p!.caps = { effortLevels: ['low', 'high'], reasoning: 'effort', images: true, custom: { keep: true } };
