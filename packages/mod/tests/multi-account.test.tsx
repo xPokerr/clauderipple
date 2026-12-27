@@ -13,7 +13,7 @@ const at = (hours: number) => new Date(NOW + hours * 3_600_000).toISOString()
 const gpt = (account: number, percent: number, hours: number, extra: Partial<LimitItem> = {}): LimitItem => ({ provider: 'chatgpt', type: 'chatgpt', title: 'GPT', account, kind: 'seven_day', label: '', windowMinutes: 10080, percent, resetsAt: at(hours), ...extra })
 const ITEMS: LimitItem[] = [gpt(0, 10, 90, { exhaustsAt: NOW + 3_600_000 }), gpt(1, 25, 50, { inUse: true }), gpt(2, 90, -1)]
 
-test('a total is the mean share, with the soonest reset still ahead and no forecast', () => {
+test('a total is the mean share, with the soonest reset still ahead', () => {
   const total = totalLimitGroup(limitGroups(ITEMS), NOW)
   expect(limitGroupName(total, false)).toBe('GPT ×3')
   expect(total.items.length).toBe(1)
@@ -77,4 +77,13 @@ test('the pane names near-cap accounts when their total is under 80%, otherwise 
       await ui.unmount()
     }
   }
+})
+
+test('a total forecasts the pool: every account\'s pace against the room left on all of them', () => {
+  const hours = (percent: number, projectedPercent?: number) => ({ kind: 'five_hour' as const, windowMinutes: 300, resetsAt: at(4), percent, ...(projectedPercent ? { projectedPercent, exhaustsAt: NOW + 3_600_000 } : {}) })
+  const total = (...items: Partial<LimitItem>[]) => totalLimitGroup(limitGroups(items.map((item, account) => ({ ...gpt(account, 0, 4), ...item }))), NOW).items[0]!
+  // One account burning fast, three idle: it runs out alone, the pool does not.
+  expect(total(hours(19, 139), hours(0), hours(0), hours(0)).exhaustsAt).toBeUndefined()
+  // Two at 80% and 500% of a window per window: 40 points left, 1000 points per 300 minutes.
+  expect(total(hours(80, 500), hours(80, 500)).exhaustsAt).toBe(NOW + 12 * 60_000)
 })
