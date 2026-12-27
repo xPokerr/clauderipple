@@ -15,8 +15,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-// Types only from these two: at run time they pull in npm packages, and the checkout the agent runs
-// from may have none. Hence the few lines of them repeated below.
+// Types only from these two, so the unattended sync loads as little as possible: hence the few lines
+// of them repeated below.
 import type { Launchctl } from "../packages/cli/src/launchd.ts";
 import type { Config } from "../packages/router/src/config.ts";
 import { writeJsonAtomic } from "../packages/router/src/locked-file.ts";

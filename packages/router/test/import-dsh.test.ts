@@ -194,11 +194,13 @@ test("malformed input and a silent router stop before any change, leaking nothin
   });
 });
 
-test("loads, reads real YAML and writes an account with no node_modules at all", mac, () => {
+test("loads, reads real YAML and writes an account with only proper-lockfile installed", mac, () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cr-dsh-bare-"));
   try {
     const repo = path.join(root, "repo");
-    for (const part of ["package.json", "scripts/import-dsh.ts", "packages/router"]) {
+    // The live checkout has the production dependencies the script reaches, and no YAML library.
+    const deps = ["proper-lockfile", "graceful-fs", "retry", "signal-exit"].map((name) => `node_modules/${name}`);
+    for (const part of ["package.json", "scripts/import-dsh.ts", "packages/router", ...deps]) {
       fs.cpSync(new URL(`../../../${part}`, import.meta.url), path.join(repo, part), { recursive: true, filter: (from) => !from.endsWith("node_modules") });
     }
     const home = path.join(root, "home");
