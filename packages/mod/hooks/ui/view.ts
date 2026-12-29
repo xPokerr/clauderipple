@@ -613,7 +613,7 @@ export function limitItemName(item: Pick<LimitItem, 'kind' | 'label' | 'windowMi
  * One limits group as the row heads it: a provider's own, or one of its accounts ("GPT", "GPT 1", …),
  * with the account's owner id, label and in-use mark when the router gave them.
  */
-export type LimitGroup = { key: string; provider: string; type?: string; title?: string; account: number; accountId?: string; accountAliases?: string[]; accountLabel?: string; inUse?: true; accounts?: number; items: LimitItem[] }
+export type LimitGroup = { key: string; provider: string; type?: string; title?: string; account: number; accountId?: string; accountAliases?: string[]; accountLabel?: string; inUse?: true; accounts?: number; bankedResets?: LimitItem['bankedResets']; items: LimitItem[] }
 
 /** Whether a group is Claude's own plan. */
 const isClaude = (g: Pick<LimitGroup, 'provider' | 'type'>): boolean => g.type === 'anthropic' || g.provider === 'claude'
@@ -644,7 +644,9 @@ export function limitGroups(items: readonly LimitItem[]): LimitGroup[] {
       index.set(key, group)
       groups.push(group)
     }
-    group.items.push(item)
+    if (item.kind === 'banked-reset') {
+      if (item.bankedResets) group.bankedResets = item.bankedResets
+    } else group.items.push(item)
   }
   // Claude's own plan comes first however the router ordered it; a stable sort keeps the rest.
   const rank = (g: LimitGroup) => (isClaude(g) ? 0 : 1)
@@ -709,14 +711,16 @@ export function totalLimitGroup(accounts: readonly LimitGroup[], now: number): L
  */
 export function bandLimitGroups(groups: readonly LimitGroup[], choices: readonly BandLimit[] = [], accounts: BandAccounts = 'total', now = 0): LimitGroup[] {
   const chosen = bandChoices(choices)
+  // A group of nothing but a banked reset has no window for the band.
+  const rows = groups.filter(g => g.items.length)
   const seen = new Set<string>()
-  const drawn = groups.flatMap(g => {
+  const drawn = rows.flatMap(g => {
     const choice = chosen.get(g.provider)
     // By its owner id or one it answers to: Claude's login row stands for the stored copies of it the router hides.
     if (choice) return choice.show === 'all' || (choice.show === 'accounts' && [g.accountId, ...(g.accountAliases ?? [])].some(id => id !== undefined && choice.accounts.includes(id))) ? [g] : []
     if (seen.has(g.provider)) return []
     seen.add(g.provider)
-    const mine = groups.filter(o => o.provider === g.provider)
+    const mine = rows.filter(o => o.provider === g.provider)
     if (accounts === 'total' && mine.length > 1) return [totalLimitGroup(mine, now)]
     return [mine.find(o => o.inUse) ?? mine[0]!]
   })

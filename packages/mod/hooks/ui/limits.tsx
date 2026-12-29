@@ -301,6 +301,15 @@ function windowDrawn(el: Els, frame: Frame, group: LimitGroup, item: LimitItem, 
   }
 }
 
+function bankedResetLine(group: LimitGroup, { lang }: Frame): string | undefined {
+  const resets = group.bankedResets
+  if (!resets) return undefined
+  const count = t(lang, resets.count === 1 ? 'limits.bankedOne' : 'limits.bankedMany', { count: resets.count })
+  if (!resets.expiresAt) return count
+  const day = new Date(resets.expiresAt)
+  return count + ' · ' + t(lang, 'limits.bankedExpiry', { month: t(lang, 'units.month' + (day.getMonth() + 1)), day: day.getDate() })
+}
+
 /** One account's window in its provider's list: its share and the time left, '—' when the account has no such window. */
 function accountCell(account: LimitGroup, window: LimitItem, head: LimitGroup, now: number, lang: Lang): { name: string; figure: string; left: string; tone: Tonal; note: string } {
   const name = windowName(window, head, lang)
@@ -335,7 +344,8 @@ function accountsDrawn(el: Els, frame: Frame, tile: Tile, room: number): { node:
     const { tag, label } = limitGroupAccount(account, true, L)
     const badge = tag ? tagOf(frame, tag) : null
     const notes = cells.filter(c => c.note)
-    height += 0.5 + lines * 1.1 + notes.reduce((n, c) => n + linesOf(c.note, room) * 1.05, 0)
+    const banked = bankedResetLine(account, frame)
+    height += 0.5 + lines * 1.1 + notes.reduce((n, c) => n + linesOf(c.note, room) * 1.05, 0) + (banked ? linesOf(banked, room) * 1.05 : 0)
     return (
       <Box key={'account-' + account.key} flexDirection="column" width="100%" minWidth={0}>
         <Box key="row" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} width="100%" minWidth={0}>
@@ -355,6 +365,7 @@ function accountsDrawn(el: Els, frame: Frame, tile: Tile, room: number): { node:
           ))}
         </Box>
         {notes.map((c, i) => <Text key={'note-' + i} {...figureWord(k, c.tone === 'ink' ? 'warn' : c.tone)} wrap="wrap">{c.note}</Text>)}
+        {banked ? <Text key="banked" {...k.sub} wrap="wrap">{banked}</Text> : null}
       </Box>
     )
   })
@@ -374,6 +385,7 @@ function groupDrawn(el: Els, frame: Frame, view: LimitsView, tile: Tile, saveGro
   const save = saveLine(view, tile, saveGroup, frame.now, L)
   const windows = group.items.map((item, i) => windowDrawn(el, frame, group, item, i, name, barPx, room - name - 1))
   const accounts = several ? accountsDrawn(el, frame, tile, room) : null
+  const banked = bankedResetLine(group, frame)
   return {
     node: (
       <Box key={'limits-group-' + group.key} flexDirection="column" rowGap={1} width="100%" minWidth={0} paddingX={1.5} paddingY={0.5} {...k.tile}>
@@ -387,10 +399,11 @@ function groupDrawn(el: Els, frame: Frame, view: LimitsView, tile: Tile, saveGro
           {save ? <Text key="save" {...k.sub} wrap="wrap">{save}</Text> : null}
         </Box>
         {windows.map(w => w.node)}
+        {banked ? <Text key="banked" {...k.sub} wrap="wrap">{banked}</Text> : null}
         {accounts ? accounts.node : null}
       </Box>
     ),
-    rows: 1 + (save ? 2 : 0) + windows.reduce((n, w) => n + w.rows + 0.5, 0) + (accounts ? accounts.rows : 0) + 0.6,
+    rows: 1 + (save ? 2 : 0) + (banked ? linesOf(banked, room) + 1 : 0) + windows.reduce((n, w) => n + w.rows + 0.5, 0) + (accounts ? accounts.rows : 0) + 0.6,
   }
 }
 
@@ -573,6 +586,7 @@ function limitsText(el: Els, frame: Frame, view: LimitsView, actions: LimitsActi
         const group = tile.head
         const several = tile.accounts.length > 1
         const save = saveLine(view, tile, saveGroup, frame.now, L)
+        const banked = bankedResetLine(group, frame)
         return (
           <Box key={'limit-group-' + group.key} flexDirection="column">
             <Box key="head" flexDirection="row" alignItems="center" columnGap={1} minWidth={0}>
@@ -582,6 +596,7 @@ function limitsText(el: Els, frame: Frame, view: LimitsView, actions: LimitsActi
               {save ? <Box key="save" flexShrink={0}><Text color={tone.accent}>{t(L, 'alerts.save')}</Text></Box> : null}
             </Box>
             {save ? <Box key="save" paddingLeft={2}><Text dimColor wrap="wrap">{save}</Text></Box> : null}
+            {banked ? <Box key="banked" paddingLeft={2}><Text dimColor wrap="wrap">{banked}</Text></Box> : null}
             {group.items.map((item, i) => {
               const level = limitItemTone(item, frame.now)
               const note = exhaustSentence(item, frame.now, L)
@@ -621,6 +636,7 @@ function limitsText(el: Els, frame: Frame, view: LimitsView, actions: LimitsActi
             {several ? tile.accounts.map(account => {
               const { tag, label } = limitGroupAccount(account, true, L)
               const cells = group.items.map(window => accountCell(account, window, group, frame.now, L))
+              const resets = bankedResetLine(account, frame)
               return (
                 <Box key={'account-' + account.key} flexDirection="column" paddingLeft={2}>
                   <Box key="who" flexDirection="row" columnGap={1} minWidth={0}>
@@ -628,6 +644,7 @@ function limitsText(el: Els, frame: Frame, view: LimitsView, actions: LimitsActi
                     {tag ? <Box key="tag" flexShrink={0}><Text color={tone.accent}>{'(' + tag + ')'}</Text></Box> : null}
                     {label ? <Box key="label" flexShrink={1} minWidth={0}><Text dimColor wrap="truncate">{'· ' + label}</Text></Box> : null}
                   </Box>
+                  {resets ? <Box key="banked" paddingLeft={2}><Text dimColor wrap="wrap">{resets}</Text></Box> : null}
                   <Box key="cells" flexDirection="row" flexWrap="wrap" columnGap={3} paddingLeft={2}>
                     {cells.map((c, i) => (
                       <Box key={'cell-' + i} flexDirection="row" columnGap={1}>
@@ -655,6 +672,7 @@ function limitsText(el: Els, frame: Frame, view: LimitsView, actions: LimitsActi
 
 /** The limits pane body: drawn in a capsule on the desktop, as lines of text on the terminal. */
 export function renderLimits(el: Els, frame: Frame, view: LimitsView, actions: LimitsActions): RenderNode {
+  view = { ...view, items: view.items.filter(item => (item.bankedResets?.expiresAt ?? Infinity) > frame.now) }
   return canDraw(el, frame) ? limitsDrawn(el, frame, view, actions) : limitsText(el, frame, view, actions)
 }
 
