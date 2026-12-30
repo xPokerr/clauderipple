@@ -2,7 +2,7 @@
 // Timers own background work; hooks only admit/rewrite a request and record its result.
 import { atom, read, update } from 'claude-code'
 import type { AgentSpawnInput, EngineInterface, ModelCompleteResult, ModelForkResult, PermissionRequestDecision, Register, RenderElement, RenderInput, RenderNode, SessionCompactResult, SessionContextBreakdown, SessionContextUsage, SessionMessage, SessionRateLimit, ToolCallInput, ToolCallResult, TurnStepChunk, TurnStepInput, TurnStepResult, TurnUsage } from 'claude-code'
-import type { AgentRec, BgTask, CacheMemory, CostSummary, Effort, JudgeInput, JudgeKind, JudgeRun, LimitItem, ModSettingsSnapshot, Pick, Settings, StatusRequest, TierTarget, Verdict, WorkerCandidate, WorkerPick, WorkerVerdict } from '../types'
+import type { PersistentRun, AgentRec, BgTask, CacheMemory, CostSummary, Effort, JudgeInput, JudgeKind, JudgeRun, LimitItem, ModSettingsSnapshot, Pick, Settings, StatusRequest, TierTarget, Verdict, WorkerCandidate, WorkerPick, WorkerVerdict } from '../types'
 import { MOD_SETTINGS_SCHEMA_VERSION, RUNG_EFFORT, applySettingsChanges, normalizeSettings, settingsChanges } from './settings'
 import { rungOf, workerLadderLine } from './ladder'
 import { debugText, langFrom, langFromEnv, t } from './i18n'
@@ -21,6 +21,7 @@ import { QUICK_PROMPT, wrapForNewChat } from './handoff'
 import { APPROVAL_BODY_CAP, APPROVAL_FRESH_MARGIN_MS, APPROVAL_FRESH_MS, askId, decisionOf, heldReply, needsInput, usableAnswer } from './approval'
 import type { HeldReply, HostAnswer } from './approval'
 import { steersTurn, stopsTurn } from './inbox'
+import { DONE_CALL, DONE_TOOL, PROMPT as PERSISTENT_PROMPT, fresh as freshRun, onStop } from './persistent'
 import { DETACH_TOOL, START_MODES, START_TOOL, childSettings, imagesMayRide, launchOutcome, phoneLaunch, sameModel, startInput } from './desktop-create'
 import { ActivityRecorder, observed, producerId } from './desktop-activity'
 import { boundaryCount } from './compact-history'
@@ -86,6 +87,7 @@ const agentCounts = atom({ plugin: 'ripple', key: 'agentCounts' } as const, { li
 const cache = atom({ plugin: 'ripple', key: 'cache' } as const, null)
 const warm = atom({ plugin: 'ripple', key: 'warm' } as const, { pings: 0, cost: 0 })
 const warmHere = atom({ plugin: 'ripple', key: 'warmHere' } as const, null)
+const persistent = atom({ plugin: 'ripple', key: 'persistent' } as const, null)
 const lastRealReplyAt = atom({ plugin: 'ripple', key: 'lastRealReplyAt' } as const, null)
 const context = atom({ plugin: 'ripple', key: 'context' } as const, null)
 /** Claude Code's own compaction point (settings.json `autoCompactWindow`), tokens or null. */
@@ -1328,6 +1330,22 @@ async function toggleWarm($: EngineInterface): Promise<{ on: boolean, followsSet
   await update($, warmHere, () => on === s.keepWarm ? null : on)
   if (on) await update($, warm, value => ({ ...value, stopped: undefined }))
   return { on, followsSettings: on === s.keepWarm }
+}
+/** A tool call of the main loop since the last send-back (persistent.ts). */
+let persistentWorked = false
+/** On with `run`, off with null. The loop is told to ask for its tools again: the done tool comes and goes with the mode. */
+async function setPersistent($: EngineInterface, run: PersistentRun | null): Promise<void> {
+  if (!run && !await read($, persistent)) return
+  await update($, persistent, () => run)
+  await $.ui.invalidate('tool.offer')
+}
+async function togglePersistent($: EngineInterface): Promise<boolean> {
+  if (await read($, persistent)) { await setPersistent($, null); return false }
+  // Persistent says how long to keep at it; how hard to think stays the judge's call, per task.
+  if (!(await currentSettings($)).effortAuto) await toggleAuto($)
+  const now = await $.clock.now()
+  await setPersistent($, freshRun(now))
+  return true
 }
 async function toggleSave($: EngineInterface): Promise<void> {
   const now = await $.clock.now()
@@ -3504,6 +3522,7 @@ async function dashboard($: EngineInterface, working: boolean): Promise<Dashboar
     model: await read($, modelIs) ? modelName((await read($, modelIs))!) : null,
     context: await read($, context), cache: await read($, cache), warm: { ...w, on: await keepWarmOn($, s), ...(await read($, warmHere) !== null ? { here: true } : {}) },
     ...(agy ? { agy: true } : {}),
+    persistent: await read($, persistent),
     limit: l ? { ...l, save: saving } : null, route: record ? routeOf(record) : null, notice: await read($, line), noticeKind: await read($, lineKind),
     limits: await read($, limits) ?? [],
     claudeProviders: await read($, limitsClaude),
@@ -3591,8 +3610,8 @@ async function dismiss($: EngineInterface, view: AlertView): Promise<void> {
   else await update($, panel, () => null)
 }
 function bandActions($: EngineInterface, surface: Frame['surface']): BandActions {
-  return { toggleAuto: () => toggleAuto($), toggleWarm: () => toggleWarm($), compact: () => openCompact($, surface), clear: () => openClear($), handoff: () => queueHandoff($), toggleLog: () => toggleLog($), toggleAgents: () => toggleAgents($), openSettings: () => startPanel($, 'settings'),
-    toggleEffortMenu: () => update($, effortMenuOpen, value => !value), pickEffort: effort => manualPick($, effort), releaseDelegationPin: () => releaseDelegationPin($), toggleContext: () => toggleContext($), toggleLimits: () => toggleLimits($) }
+  return { toggleAuto: () => toggleAuto($), toggleWarm: () => toggleWarm($), togglePersistent: () => togglePersistent($), compact: () => openCompact($, surface), clear: () => openClear($), handoff: () => queueHandoff($), toggleLog: () => toggleLog($), toggleAgents: () => toggleAgents($), openSettings: () => startPanel($, 'settings'),
+    toggleEffortMenu: () => update($, effortMenuOpen, value => !value), pickEffort: async effort => { await setPersistent($, null); await manualPick($, effort) }, releaseDelegationPin: () => releaseDelegationPin($), toggleContext: () => toggleContext($), toggleLimits: () => toggleLimits($) }
 }
 function settingsActions($: EngineInterface): SettingsActions {
   return { patch: async change => {
@@ -3938,7 +3957,31 @@ export const register: Register = on => {
         isConcurrencySafe: true,
       })
     } catch (error) { await report($, 'session.start steer tool', error) }
+    try {
+      await $.tool.register({
+        name: DONE_TOOL,
+        description: 'Persistent mode: call once when nothing useful is left to do, or only the person can decide, then give your final answer.',
+        inputSchema: { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'] },
+        isDeferred: false,
+        isReadOnly: true,
+        isConcurrencySafe: true,
+      })
+    } catch (error) { await report($, 'session.start persistent tool', error) }
     return result
+  })
+  // Offered to the main loop only, and only while the mode is on: the prompt section goes by this list.
+  on('tool.offer', { tool: new RegExp(`^${DONE_CALL}$`) }, async ($, e) => {
+    const isOn = !e.agentId && await read($, persistent) !== null
+    return e.for === 'list' ? { isOffered: isOn, breakPromptCache: true } : { isOffered: isOn }
+  })
+  on('tool.call', { tool: DONE_CALL }, async ($) => {
+    await update($, persistent, run => run && { ...run, done: true })
+    return { result: 'ok', content: [{ type: 'text', text: 'Recorded. Give your final answer now.' }] } as ToolCallResult
+  })
+  on('prompt.compose', async ($, e, next) => {
+    const result = await next(e)
+    if (!e.tools.includes(DONE_CALL) || await read($, persistent) === null) return result
+    return { sections: [...result.sections, { id: 'ripple:persistent', text: PERSISTENT_PROMPT, scope: 'session' as const }] }
   })
   on('session.stop', async ($, e, next) => {
     // Esc (or a client's Stop) is no "send now": a turn the router holds for one is let go at once.
@@ -4068,7 +4111,15 @@ export const register: Register = on => {
         }
       }
     } catch (error) { await report($, 'classic.Stop', error) }
-    return next(e)
+    const result = await next(e)
+    const run = await read($, persistent)
+    if (!run || result.block !== undefined || result.preventContinuation) return result
+    // shortcut: any background task counts as waiting, a dev server left running too; tell them apart if that lets turns end early.
+    const stop = onStop(run, await $.clock.now(), !!(e.background_tasks?.length || e.session_crons?.length), persistentWorked)
+    await update($, persistent, current => current?.startedAt === run.startedAt ? stop.run : current)
+    if (stop.block === undefined) return result
+    persistentWorked = false
+    return { ...result, block: stop.block }
   })
   // A permission the Claude app asks for, with no Remote Control: the host decides whether the phone
   // answers it (the person is away from the Mac) or this dialog does. Anything unclear is the dialog.
@@ -4196,6 +4247,11 @@ export const register: Register = on => {
     const delivering = e.origin.kind === 'sdk' && queueWatch?.turn === e.turnId
     if (e.turnId && !delivering && !e.command && !e.isMeta && ['composer', 'bridge', 'sdk'].includes(e.origin.kind) && !e.text.trim().startsWith('/')) {
       void signalAgySteer($, e.turnId).catch(() => undefined)
+    }
+    // The person's own words are a new request with a budget of its own; a wake-up spends the old one.
+    if (!e.command && !e.isMeta && ['composer', 'bridge', 'sdk'].includes(e.origin.kind) && !e.text.trim().startsWith('/') && await read($, persistent) !== null) {
+      const now = await $.clock.now()
+      await update($, persistent, run => run && freshRun(now))
     }
     // Whether the person's latest input carried an image (a phone launch from this session declines while it did).
     // Any input with an image counts; only the person's own input without one clears it.
@@ -4642,6 +4698,7 @@ export const register: Register = on => {
     return { consumed: 'ripple-worker-bridge' }
   })
   on('tool.call', async ($, e, next) => {
+    if (!e.agentId && e.tool !== DONE_CALL) persistentWorked = true
     let started = 0
     try {
       started = await $.clock.now()
@@ -4783,6 +4840,7 @@ export const register: Register = on => {
           ? followsSettings ? 'commands.warmOnSettings' : 'commands.warmOnHere'
           : followsSettings ? 'commands.warmOffSettings' : 'commands.warmOffHere') }
       }
+      else if (sub === 'persistent') return { text: t(language, await togglePersistent($) ? 'commands.persistentOn' : 'commands.persistentOff') }
       else if (sub === 'save') await toggleSave($)
       else if (sub === 'log') await toggleLog($)
       else if (sub === 'agents') await toggleAgents($)

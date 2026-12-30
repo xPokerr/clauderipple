@@ -33,7 +33,8 @@ import type { Lang } from '../i18n'
 import type { RenderChildren, RenderNode } from 'claude-code'
 
 import type { Effort, LimitItem } from '../../types'
-import { AGENTS_W, CELL_PX, DEPTH, countedWidth, ICON_PX, METER_H, METER_W, MUTE, ROW_PX, SUB, TONE, barArt, labelPx, textPx } from './art'
+import { MAX_ROUNDS } from '../persistent'
+import { AGENTS_W, CELL_PX, DEPTH, countedWidth, ICON_PX, METER_H, METER_W, MUTE, ROW_PX, SUB, TONE, barArt, labelPx, textPx, persistentArt } from './art'
 import { lookOf } from './look'
 import type { Word } from './look'
 import type { Sea, Tone } from './art'
@@ -137,7 +138,7 @@ const PAD = 2
 
 /** What the effort slot can show: the names and "Deciding…" (a dash when there is no level). */
 function effortWords(lang: Lang, rich: boolean): string[] {
-  const words = [...EFFORTS.map(e => effortName(e, lang)), t(lang, 'band.deciding')]
+  const words = [...EFFORTS.map(e => effortName(e, lang)), t(lang, 'band.persistent'), t(lang, 'band.deciding')]
   return rich ? words : words.map(w => w.toLowerCase())
 }
 
@@ -152,7 +153,7 @@ export function effortFact(frame: Frame, view: DashboardView, onPress: () => voi
   const glyph: Run =
     mode === 'deciding' ? { text: '◌', color: accent } : mode === 'paused' ? { text: '‖', dim: true } : { text: idx >= 0 ? RIPPLE_CHAR[idx]! : '○', ...(mode === 'auto' ? { color: accent } : quiet ? { dim: true } : {}) }
   // Paused or off with no level known: a dash; the glyph, the Auto toggle and the card say why.
-  const word = mode === 'deciding' ? t(frame.lang, 'band.deciding') : level ? effortName(level, frame.lang) : '—'
+  const word = mode === 'deciding' ? t(frame.lang, 'band.deciding') : view.persistent ? t(frame.lang, 'band.persistent') : level ? effortName(level, frame.lang) : '—'
   const label = rich ? word : word.toLowerCase()
   const value: Run = mode === 'deciding' ? { text: label, color: accent } : quiet ? { text: label, dim: true } : { text: label, bold: !rich }
   const tag = t(frame.lang, mode === 'auto' || mode === 'deciding' ? 'band.auto' : mode === 'manual' ? 'band.manual' : mode === 'paused' ? 'band.paused' : 'band.autoOff')
@@ -467,26 +468,39 @@ function figure(frame: Frame, tone: 'ink' | 'ok' | 'warn' | 'bad'): Word {
   return tone === 'warn' ? { color: k.tone('amber') } : tone === 'bad' ? { color: k.tone('red') } : k.ink
 }
 
+function persistentTip(frame: Frame, view: DashboardView): string {
+  const run = view.persistent
+  const L = frame.lang
+  if (!run) return t(L, 'band.persistentTip')
+  const seconds = Math.max(0, Math.floor(((run.endedAt ?? frame.now) - run.startedAt) / 1000))
+  const elapsed = t(L, 'units.minutes', { n: Math.floor(seconds / 60) }) + ' ' + t(L, 'units.seconds', { n: seconds % 60 })
+  const { level, mode } = view.effort
+  const effort = mode === 'deciding' ? t(L, 'band.deciding') : mode === 'off' ? t(L, 'band.autoOff') : [view.auto && t(L, 'band.auto'), level && effortName(level, L)].filter(Boolean).join(' ')
+  return [t(L, 'band.blocks', { n: run.rounds, max: MAX_ROUNDS }), t(L, 'band.stop.' + (run.lastStop ?? 'none')), elapsed, effort].filter(Boolean).join(' · ')
+}
+
 function effortDrawn(el: Els, frame: Frame, view: DashboardView, actions: BandActions): DrawnFact {
   const { Box, Text } = el
   const k = lookOf(frame)
   const { level, mode } = view.effort
   const idx = effortIndex(level)
-  const word = mode === 'deciding' ? t(frame.lang, 'band.deciding') : level ? effortName(level, frame.lang) : '—'
+  const word = mode === 'deciding' ? t(frame.lang, 'band.deciding') : view.persistent ? t(frame.lang, 'band.persistent') : level ? effortName(level, frame.lang) : '—'
   const look = mode === 'deciding' ? 'deciding' : mode === 'auto' ? 'auto' : mode === 'manual' ? 'manual' : 'quiet'
   // The word's slot is the word shown, taken a little wide for bold: a slot for the widest word left
   // "높음" in room for "매우 높음" (2026-10-25). The budget still counts the widest.
   const slot = (w: string) => (METER_W + FACT_GAP * CELL_PX + textPx(w) * 1.06) / CELL_PX + PRESS_PAD * 2
   const cells = slot(word)
-  const tip = effortFact(frame, view, actions.toggleEffortMenu).card?.join(' · ')
+  const tip = view.persistent ? persistentTip(frame, view) : effortFact(frame, view, actions.toggleEffortMenu).card?.join(' · ')
   return withCounted(Math.max(...effortWords(frame.lang, true).map(slot)), drawnFact(
     el,
     'effort',
     cells,
     [
-      pic(el, 'meter', k.art.meter(mode === 'deciding' ? 5 : idx + 1, look), t(frame.lang, 'band.effort'), METER_W, METER_H),
+      pic(el, 'meter', k.art.meter(mode === 'deciding' || view.persistent ? 5 : idx + 1, view.persistent ? 'deciding' : look), t(frame.lang, 'band.effort'), METER_W, METER_H),
       <Box key="effort-word" flexShrink={0}>
-        <Text bold {...(mode === 'deciding' ? { color: k.tone('violet') } : look === 'quiet' ? k.mute : k.ink)}>{word}</Text>
+        {view.persistent && mode !== 'deciding'
+          ? pic(el, 'persistent-word', persistentArt(word, textPx(word) * 1.05), word, textPx(word) * 1.05, 16)
+          : <Text bold {...(mode === 'deciding' ? { color: k.tone('violet') } : look === 'quiet' ? k.mute : k.ink)}>{word}</Text>}
       </Box>,
       press(el, 'effort', cells * CELL_PX, actions.toggleEffortMenu, true),
     ],
@@ -1104,7 +1118,7 @@ function controlsDrawn(el: Els, frame: Frame, view: DashboardView, actions: Band
 }
 
 const EFFORT_MENU_GAP = 2
-const effortOptions = (frame: Frame) => EFFORTS.map(value => ({ value, label: effortName(value, frame.lang), ...(frame.surface === 'desktop' ? { scope: tipScope('pick-' + value) } : {}) }))
+const effortOptions = (frame: Frame) => ([...EFFORTS, 'persistent'] as const).map(value => ({ value, label: value === 'persistent' ? t(frame.lang, 'band.persistent') : effortName(value, frame.lang), ...(frame.surface === 'desktop' ? { scope: tipScope('pick-' + value) } : {}) }))
 
 function effortMenuDrawn(el: Els, frame: Frame, view: DashboardView, actions: BandActions): RenderNode {
   const { Box } = el
@@ -1112,7 +1126,7 @@ function effortMenuDrawn(el: Els, frame: Frame, view: DashboardView, actions: Ba
   return (
     <Box key="effort-menu" flexDirection="row" alignItems="center" flexWrap="wrap" columnGap={EFFORT_MENU_GAP} rowGap={1} paddingTop={1} paddingLeft={SIGNAL_CELLS}>
       {word(el, frame, 'pick-auto', view.auto, t(frame.lang, 'band.auto'), actions.toggleAuto, false, frame.surface === 'desktop' ? tipScope('pick-auto') : undefined)}
-      {segmented(el, frame, 'pick', effortOptions(frame), current, effort => actions.pickEffort(effort), 'violet', DEPTH)}
+      {segmented<Effort | 'persistent'>(el, frame, 'pick', effortOptions(frame), view.persistent ? 'persistent' : current, value => value === 'persistent' ? actions.togglePersistent() : actions.pickEffort(value), 'violet', DEPTH, !!view.persistent)}
     </Box>
   )
 }
@@ -1288,7 +1302,7 @@ function bandDrawn(el: Els, frame: Frame, view: DashboardView, actions: BandActi
       at = SIGNAL_CELLS + auto.cells + EFFORT_MENU_GAP
       if (at + widths.reduce((a, b) => a + b, 0) > cols) at = SIGNAL_CELLS
       options.forEach((o, i) => {
-        cards.push({ key: 'pick-' + o.value, title: o.label, text: t(L, 'settings.sayManual'), at, cells: widths[i]!, top, beside: !limitsRow })
+        cards.push({ key: 'pick-' + o.value, title: o.label, text: o.value === 'persistent' ? persistentTip(frame, view) : t(L, 'settings.sayManual'), at, cells: widths[i]!, top, beside: !limitsRow })
         at += widths[i]!
       })
     }
@@ -1415,6 +1429,7 @@ function bandText(el: Els, frame: Frame, view: DashboardView, actions: BandActio
     <Box key="effort-menu" flexDirection="row" flexWrap="wrap" columnGap={GAP}>
       {textButton(el, 'pick-auto', t(frame.lang, 'band.auto') + ' ' + (view.auto ? '●' : '○'), actions.toggleAuto, '0')}
       {EFFORTS.map((effort: Effort, i) => textButton(el, 'pick-' + effort, RIPPLE_CHAR[i]! + ' ' + effortName(effort, frame.lang).toLowerCase(), () => actions.pickEffort(effort), String(i + 1)))}
+      {textButton(el, 'pick-persistent', t(frame.lang, 'band.persistent').toLowerCase() + (view.persistent ? ' ●' : ' ○'), actions.togglePersistent, 'p')}
     </Box>
   ) : null
   return (
@@ -1479,7 +1494,7 @@ export function renderFooter(el: Els, frame: Frame, view: DashboardView, actions
   const { level, mode } = view.effort
   const idx = effortIndex(level)
   const effortText =
-    mode === 'deciding' ? t(frame.lang, 'band.decidingText') : (idx >= 0 ? RIPPLE_CHAR[idx]! : '○') + ' ' + (level ? effortName(level, frame.lang).toLowerCase() : '—') + (mode === 'auto' ? '' : mode === 'paused' ? t(frame.lang, 'band.footerPaused') : mode === 'off' ? t(frame.lang, 'band.footerOff') : t(frame.lang, 'band.footerManual'))
+    mode === 'deciding' ? t(frame.lang, 'band.decidingText') : (idx >= 0 ? RIPPLE_CHAR[idx]! : '○') + ' ' + (view.persistent ? t(frame.lang, 'band.persistent').toLowerCase() : level ? effortName(level, frame.lang).toLowerCase() : '—') + (mode === 'auto' ? '' : mode === 'paused' ? t(frame.lang, 'band.footerPaused') : mode === 'off' ? t(frame.lang, 'band.footerOff') : t(frame.lang, 'band.footerManual'))
   const left = view.cache ? view.cache.expiresAt - frame.now : 0
   const ctxTone = view.context ? contextTone(view.context.percent) : 'ink'
   // Claude's limit as the band's chip has it: under the owner's choice, never the host's own reading.

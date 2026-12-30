@@ -5,6 +5,7 @@
 // plugin's may not). The engine validates every tree against the surface's element table, and
 // presses reach the callbacks below, so these check both the trees and their wiring.
 
+import { persistentArt, segmentedArt } from '../hooks/ui/art'
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On, RenderElement, RenderPropsOf } from 'claude-code'
@@ -155,7 +156,7 @@ test('the band draws on both surfaces and its controls reach their callbacks', a
   const { calls, fn } = recorder()
   const actions = {
     toggleAuto: fn('auto'), toggleWarm: fn("warm"), compact: fn("compact"), clear: fn("clear"), handoff: fn('handoff'), toggleLog: fn('log'),
-    toggleAgents: fn('agents'), openSettings: fn('settings'), toggleEffortMenu: fn('menu'), pickEffort: fn('pick'),
+    toggleAgents: fn('agents'), openSettings: fn('settings'), toggleEffortMenu: fn('menu'), togglePersistent: () => undefined, pickEffort: fn('pick'),
   }
   drawPane(on, 'band', (el, surface) => renderBand(el, frameOf(surface), DASH, actions))
   drawPane(on, 'band-busy', (el, surface) =>
@@ -220,7 +221,7 @@ test('the band draws on both surfaces and its controls reach their callbacks', a
 
 test('the band draws the same markup for the same view', async ($, on) => {
   const noop = () => undefined
-  const actions = { toggleAuto: noop, toggleWarm: noop, compact: noop, clear: noop, handoff: noop, toggleLog: noop, toggleAgents: noop, openSettings: noop, toggleEffortMenu: noop, pickEffort: noop }
+  const actions = { toggleAuto: noop, toggleWarm: noop, compact: noop, clear: noop, handoff: noop, toggleLog: noop, toggleAgents: noop, openSettings: noop, toggleEffortMenu: noop, togglePersistent: () => undefined, pickEffort: noop }
   drawPane(on, 'band', (el, surface) => renderBand(el, frameOf(surface), { ...DASH, effort: { level: 'medium', mode: 'deciding', since: NOW - 300 } }, actions))
   const once = await mount($, 'band', 'desktop')
   const first = JSON.stringify(await once.drawn())
@@ -231,7 +232,7 @@ test('the band draws the same markup for the same view', async ($, on) => {
 
 test('the terminal band fits its rows at narrow widths', async ($, on) => {
   const noop = () => undefined
-  const actions = { toggleAuto: noop, toggleWarm: noop, compact: noop, clear: noop, handoff: noop, toggleLog: noop, toggleAgents: noop, openSettings: noop, toggleEffortMenu: noop, pickEffort: noop }
+  const actions = { toggleAuto: noop, toggleWarm: noop, compact: noop, clear: noop, handoff: noop, toggleLog: noop, toggleAgents: noop, openSettings: noop, toggleEffortMenu: noop, togglePersistent: () => undefined, pickEffort: noop }
   const busy: DashboardView = { ...DASH, warm: { on: true, pings: 3, cost: 0 }, limit: { kind: 'seven_day', percent: 91, save: false } }
   drawPane(on, 'wide', el => renderBand(el, frameOf('terminal', 200, 3), busy, actions))
   drawPane(on, 'narrow', el => renderBand(el, frameOf('terminal', 60, 4), busy, actions))
@@ -255,7 +256,7 @@ test('the minimal footer draws on both surfaces', async ($, on) => {
 test('a ko frame resolves temporary Korean text in labels and hover cards', async ($, on) => {
   const original = { ...STRINGS.ko }
   const noop = () => undefined
-  const actions = { toggleAuto: noop, toggleWarm: noop, compact: noop, clear: noop, handoff: noop, toggleLog: noop, toggleAgents: noop, openSettings: noop, toggleEffortMenu: noop, pickEffort: noop }
+  const actions = { toggleAuto: noop, toggleWarm: noop, compact: noop, clear: noop, handoff: noop, toggleLog: noop, toggleAgents: noop, openSettings: noop, toggleEffortMenu: noop, togglePersistent: () => undefined, pickEffort: noop }
   try {
     STRINGS.ko['band.auto'] = '자동'
     STRINGS.ko['band.high'] = '높음'
@@ -499,7 +500,7 @@ const DEEP_INKS = ['#f2f0eb', '#cbc8bf', '#9c988e']
 
 test('every skin draws the band, the quick settings and a card on the desktop; flat paints the app\'s surface and its quiet words', async ($, on) => {
   const noop = () => undefined
-  const bandActions = { toggleAuto: noop, toggleWarm: noop, compact: noop, clear: noop, handoff: noop, toggleLog: noop, toggleAgents: noop, openSettings: noop, toggleEffortMenu: noop, pickEffort: noop, hide: noop }
+  const bandActions = { toggleAuto: noop, toggleWarm: noop, compact: noop, clear: noop, handoff: noop, toggleLog: noop, toggleAgents: noop, openSettings: noop, toggleEffortMenu: noop, togglePersistent: () => undefined, pickEffort: noop, hide: noop }
   const alertActions = { compact: noop, clear: noop, dismiss: noop, toggleSave: noop, openSettings: noop, noteInput: noop, toggleTidy: noop, pickCompactModel: noop, copy: noop }
   const full: DashboardView = { ...DASH, extras: ['context', 'limits'], limit: { kind: 'five_hour', percent: 42, save: true }, effortMenu: true, warm: { on: true, pings: 2, cost: 9000 }, agents: { live: 2, total: 3 }, mode: 'Burn GPT' }
   for (const skin of SKINS) {
@@ -1256,7 +1257,7 @@ test('the agent card is the one drawing the engine cuts: its title and its model
 
 // ---- The band holds still (2026-10-10) ----------------------------------------------------------
 
-const BAND_ACTIONS = { toggleAuto: () => undefined, toggleWarm: () => undefined, compact: () => undefined, clear: () => undefined, handoff: () => undefined, toggleLog: () => undefined, toggleAgents: () => undefined, openSettings: () => undefined, toggleEffortMenu: () => undefined, pickEffort: () => undefined }
+const BAND_ACTIONS = { toggleAuto: () => undefined, toggleWarm: () => undefined, compact: () => undefined, clear: () => undefined, handoff: () => undefined, toggleLog: () => undefined, toggleAgents: () => undefined, openSettings: () => undefined, toggleEffortMenu: () => undefined, togglePersistent: () => undefined, pickEffort: () => undefined }
 const unhandled = (tree: unknown) => JSON.stringify(tree).replace(/"handle":\d+/g, '')
 
 test('within a minute the band draws the same tree; a minute on, only the countdown changes', async ($, on) => {
@@ -2399,4 +2400,31 @@ test('a narrow card keeps its model on one line without the vendor path, and the
   for (const ui of [narrow, wide]) expect(await ui.find({ key: 'time-row' })).toBeUndefined()
   const title = await narrow.find({ type: 'Text', text: STILL_TITLE })
   expect(title?.props.wrap, 'title cut').toBe('truncate-end')
+})
+
+test('the Persistent word is animated on the desktop, and stays still with less motion', () => {
+  const source = persistentArt('Persistent', 90)
+  expect(source).toContain('animation:pf')
+  expect(source).toContain('prefers-reduced-motion')
+  expect(source).toContain('>Persistent</text>')
+  // The chosen segment of the menu flows the same way; without the mode it stays still.
+  expect(segmentedArt(['Max', 'Persistent'], [6, 10], 1, 'violet', undefined, true)).toContain('animation:pf')
+  expect(segmentedArt(['Max', 'Persistent'], [6, 10], 0)).not.toContain('animation:pf')
+})
+
+
+test('persistent shows the last stop and frozen elapsed time on both desktop targets', async ($, on) => {
+  const persistent = { startedAt: NOW - 900000, endedAt: NOW - 146000, rounds: 3, done: true, lastStop: 'done' as const }
+  for (const cols of [72, 130]) {
+    const id = 'persistent-' + cols
+    drawPane(on, id, el => renderBand(el, frameOf('desktop', cols), { ...DASH, persistent, effortMenu: true }, BAND_ACTIONS))
+  }
+  for (const cols of [72, 130]) {
+    const ui = await mount($, 'persistent-' + cols, 'desktop', cols)
+    const tips = tipsOf(await ui.drawn())
+    for (const key of ['effort', 'pick-persistent']) {
+      expect(tips.find(t => t.scope === 'ripple-tip-' + key)?.text).toContain('Blocks 3/25 · persistent_done · 12m 34s · Auto High')
+    }
+    await ui.unmount()
+  }
 })

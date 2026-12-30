@@ -64,6 +64,7 @@
    "classic.SessionStart",
    "classic.Stop",
    "command.run",
+   "prompt.compose",
    "prompt.submit",
    "session.append",
    "session.compact",
@@ -2909,6 +2910,65 @@
    "members": {
     "()#10ff1ae704": "<T>(StateDollar, Atom<T>, ((T) => T), Pick<StateSetOptions, \"lasts\">?) => Promise<T>",
     "()#4e5046dba8": "<P extends never, K extends string>(StateDollar, StateRef<P, K>, ((StateValue<P, K> | undefined) => StateValue<P, K>), Pick<StateSetOptions, \"lasts\">?) => Promise<StateValue<P, K>>"
+   }
+  },
+  "on:prompt.compose": {
+   "role": "both",
+   "members": {
+    "input": "PromptComposeInput",
+    "result": "PromptComposeResult"
+   }
+  },
+  "PromptComposeInput": {
+   "role": "in",
+   "members": {
+    "model": ": string",
+    "outputStyle": ": null | { isKeepingCodingInstructions: false | true; name: string }",
+    "promptModel": ": string",
+    "surfaces": ": RenderSurface[]",
+    "tools": ": string[]",
+    "traits": ": PromptComposeTrait[]"
+   }
+  },
+  "PromptComposeResult": {
+   "role": "out",
+   "members": {
+    "sections": ": PromptComposeSection[]"
+   }
+  },
+  "PromptComposeScope": {
+   "role": "out",
+   "members": {
+    "|\"session\"": "\"session\"",
+    "|\"shared\"": "\"shared\""
+   }
+  },
+  "PromptComposeSection": {
+   "role": "out",
+   "members": {
+    "id": ": string",
+    "scope": ": PromptComposeScope",
+    "text": ": string"
+   }
+  },
+  "PromptComposeTrait": {
+   "role": "in",
+   "members": {
+    "|\"analysis\"": "\"analysis\"",
+    "|\"bare\"": "\"bare\"",
+    "|\"lean\"": "\"lean\"",
+    "|\"print\"": "\"print\"",
+    "|\"sdk-preset\"": "\"sdk-preset\"",
+    "|\"send-user-message\"": "\"send-user-message\"",
+    "|\"skills\"": "\"skills\"",
+    "|\"teammate\"": "\"teammate\""
+   }
+  },
+  "ToolInputOf": {
+   "role": "both",
+   "members": {
+    "tool": ": ToolEnvelope<Name, Arguments>[\"tool\"]",
+    "tool_use_id": ": ToolEnvelope<Name, Arguments>[\"tool_use_id\"]"
    }
   }
  },

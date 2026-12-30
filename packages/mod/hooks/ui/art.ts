@@ -415,7 +415,7 @@ export function wordArt(label: string, on: boolean, busy = false): { source: str
  * A segmented control, its segments `cells` wide each and 26 px high: a dark track, the chosen
  * segment a lit pill in `tone`, the rest named in soft ink. `chosen` −1 lights none.
  */
-export function segmentedArt(labels: readonly string[], cells: readonly number[], chosen: number, tone: Tone = 'violet', colors?: readonly string[]): string {
+export function segmentedArt(labels: readonly string[], cells: readonly number[], chosen: number, tone: Tone = 'violet', colors?: readonly string[], isFlowing = false): string {
   const t = TONE[tone]
   const h = 26
   const w = cells.reduce((n, c) => n + c, 0) * CELL_PX
@@ -441,13 +441,14 @@ export function segmentedArt(labels: readonly string[], cells: readonly number[]
       '<rect x="' + r(sx + 2) + '" y="6" width="' + r(sw - 4) + '" height="' + (h - 10) + '" rx="8" fill="' + (fill ?? t.glow) + '" opacity=".6" filter="url(#f)"/>' +
       '<rect x="' + r(sx) + '" y="3" width="' + r(sw) + '" height="' + (h - 6) + '" rx="' + (h / 2 - 3) + '" fill="' + (fill ?? 'url(#g)') + '"/>' +
       '<rect x="' + r(sx + 4) + '" y="4" width="' + r(sw - 8) + '" height="8" rx="4" fill="#fff" fill-opacity=".16"/>'
+    if (isFlowing) body += '<defs>' + FLOW + '<clipPath id="pc"><rect x="' + r(sx) + '" y="3" width="' + r(sw) + '" height="' + (h - 6) + '" rx="' + (h / 2 - 3) + '"/></clipPath></defs><g clip-path="url(#pc)">' + flowing(sx, sw, h) + '</g>'
   }
   labels.forEach((label, i) => {
     const lit = i === chosen
     const cx = starts[i]! + (cells[i]! * CELL_PX) / 2
-    body += '<text x="' + r(cx) + '" y="' + r(h / 2 + 12 * 0.36) + '" text-anchor="middle" font-size="12" font-weight="' + (lit ? 650 : 500) + '" fill="' + (lit ? (colors ? '#10092e' : t.on) : SOFT) + '">' + esc(label) + '</text>'
+    body += '<text x="' + r(cx) + '" y="' + r(h / 2 + 12 * 0.36) + '" text-anchor="middle" font-size="12" font-weight="' + (lit ? 650 : 500) + '" fill="' + (lit ? (colors || isFlowing ? '#10092e' : t.on) : SOFT) + '">' + esc(label) + '</text>'
   })
-  return svg(w, h, body)
+  return svg(w, h, body, isFlowing ? FLOW_CSS : '')
 }
 
 /**
@@ -525,6 +526,20 @@ export function meterArt(lit: number, look: 'auto' | 'manual' | 'quiet' | 'decid
     if (on && (look === 'auto' || look === 'deciding')) glow += '<rect' + shape + ' filter="url(#f)" opacity=".7"' + wave + '/>'
   }
   return svg(METER_W, METER_H, defs + glow + bars, '.wa{animation:wa 1.15s ease-in-out infinite;opacity:.3}@keyframes wa{0%,100%{opacity:.25}40%{opacity:1}}')
+}
+
+const FLOW_PX = 64
+const FLOW = '<linearGradient id="pg" x1="0" x2="' + FLOW_PX + '" gradientUnits="userSpaceOnUse" spreadMethod="repeat"><stop offset="0" stop-color="#8b6bff"/><stop offset=".35" stop-color="#c4b5fd"/><stop offset=".5" stop-color="#ffffff"/><stop offset=".65" stop-color="#f0abfc"/><stop offset="1" stop-color="#8b6bff"/></linearGradient>'
+const FLOW_CSS = '.pf{animation:pf 1.8s linear infinite}@keyframes pf{from{transform:translateX(0)}to{transform:translateX(' + FLOW_PX + 'px)}}'
+/** The light itself over `x`..`x + width`, to be clipped to what it fills. */
+const flowing = (x: number, width: number, height: number): string =>
+  '<rect class="pf" x="' + r(x - FLOW_PX) + '" width="' + r(width + FLOW_PX * 2) + '" height="' + r(height) + '" fill="url(#pg)"/>'
+
+/** The Persistent word: violet light flowing through the letters for as long as the mode is on. */
+export function persistentArt(label: string, width: number): string {
+  const h = 16
+  const text = '<text x="0" y="12" font-size="12" font-weight="650">' + esc(label) + '</text>'
+  return svg(width, h, '<defs>' + FLOW + '<clipPath id="c">' + text + '</clipPath></defs><g clip-path="url(#c)">' + flowing(0, width, h) + '</g>', FLOW_CSS)
 }
 
 /** The context ring, 16 px: the share filled in the tone (ink while there is room). */

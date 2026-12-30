@@ -1,4 +1,5 @@
 // Integration through the actual mods engine. Only external host boundaries are stubbed.
+import { MAX_MS, onStop } from '../hooks/persistent'
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { AgentSpawnInput, ModelCompleteRequest, ModelUsage, On, SessionMessage, ToolCallInput, TurnStepInput } from 'claude-code'
@@ -6790,7 +6791,7 @@ test('a message typed mid-turn on an Antigravity agent signals the router withou
   })
   http(on)
   await start($)
-  expect(b.tools).toEqual([expect.objectContaining({ name: 'agy_steer_point', isDeferred: true, isReadOnly: true })])
+  expect(b.tools).toEqual([expect.objectContaining({ name: 'agy_steer_point', isDeferred: true, isReadOnly: true }), expect.objectContaining({ name: 'persistent_done' })])
   b.setModel('agy-gemini-4-hydrogen')
   await submit($, 'also check b', 'turn-7')
   await b.clock.advance(10)
@@ -7008,4 +7009,55 @@ test('SDK queue retries a missed lock and stops watching on Stop, conversation s
   add(row('enqueue', { timestamp: new Date(NOW + 6000).toISOString() }))
   await b.clock.advance(1200)
   expect(signals).toHaveLength(3)
+})
+
+test('persistent mode holds the turn open until done, waiting or its ceiling, and only while on', async ($, on) => {
+  boundaries(on)
+  on('ui.invalidate', () => ({ value: undefined }))
+  on('classic.Stop', () => ({}))
+  on('tool.call', { tool: 'Read' }, () => ({ result: {} }))
+  on('prompt.compose', () => ({ sections: [] }))
+  http(on)
+  await start($)
+  const stop = (extra: object = {}) => $.classic.Stop({ stop_hook_active: false, background_tasks: [], ...extra } as never)
+  const compose = () => $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: ['mcp__ripple__persistent_done'], outputStyle: null, traits: [] } as never)
+  const toggle = () => $.command.run({ command: 'ripple', args: 'persistent' } as never)
+  expect((await stop()).block).toBeUndefined()
+  expect((await compose()).sections).toEqual([])
+  // Turned on with Auto off, it turns Auto on: the judge picks the effort, not the mode.
+  await $.command.run({ command: 'ripple', args: 'auto' } as never)
+  await toggle()
+  expect((await $.command.run({ command: 'ripple', args: 'debug' } as never) as { text: string }).text).not.toContain('max')
+  expect((await compose()).sections).toEqual([expect.objectContaining({ id: 'ripple:persistent' })])
+  expect((await stop()).block).toContain('round 1 of 25')
+  const ui = await band($, 'desktop')
+  await ui.press({ key: 'effort' })
+  const checkTip = async (text: string) => expect(JSON.stringify(await ui.drawn()).match(/Blocks [^"\\]+/g)?.join(' ')).toContain(text)
+  await checkTip('Blocks 1/25 · Stop blocked')
+  // Waiting on background work or a scheduled wake-up: it may stop.
+  expect((await stop({ background_tasks: [{ id: 'b1' }] })).block).toBeUndefined()
+  expect((await stop({ session_crons: [{ id: 'c1' }] })).block).toBeUndefined()
+  await checkTip('Blocks 1/25 · Waiting')
+  await $.tool.call({ tool: 'mcp__ripple__persistent_done', summary: 'ok', tool_use_id: 't1' } as never)
+  expect((await stop()).block).toBeUndefined()
+  await checkTip('Blocks 1/25 · persistent_done')
+  // The person's next message is a new request.
+  await submit($, 'and now the other one', 'turn-2')
+  if (await ui.find({ key: 'dismiss' })) await ui.press({ key: 'dismiss' })
+  await checkTip('Blocks 0/25 · No stop yet')
+  expect((await stop()).block).toContain('round 1 of 25')
+  // A round that used a tool goes on; one that used none ends.
+  await $.tool.call({ tool: 'Read', file_path: '/x' } as never)
+  expect((await stop()).block).toContain('round 2 of 25')
+  expect((await stop()).block).toBeUndefined()
+  await checkTip('Blocks 2/25 · No tool used')
+  await ui.unmount()
+  // The time ceiling, on the pure rule: the harness cannot advance two hours of the mod's timers.
+  const run = { startedAt: 0, rounds: 0, done: false }
+  expect(onStop(run, MAX_MS - 1, false, true).block).toBeDefined()
+  expect(onStop(run, MAX_MS, false, true).block).toBeUndefined()
+  expect(onStop({ ...run, rounds: 25 }, 0, false, true).block).toBeUndefined()
+  await toggle()
+  await submit($, 'off now', 'turn-4')
+  expect((await stop()).block).toBeUndefined()
 })
