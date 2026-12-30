@@ -564,6 +564,14 @@ export type Stats = {
 
 /** `writing`: the fork is (or will be) writing the note; `opened`: a new session was opened with it; `copied`: no session could be opened, so it was copied. */
 export type HandoffStage = 'writing' | 'opened' | 'copied' | 'failed'
+/** One request under persistent mode: when it began, how often it was sent back, whether it said done. */
+export type PersistentRun = {
+  startedAt: number
+  rounds: number
+  done: boolean
+  lastStop?: 'blocked' | 'waiting' | 'done' | 'idle' | 'roundLimit' | 'timeLimit'
+  endedAt?: number
+}
 export type SetupStep = 1 | 2 | 3 | 4
 export type ResultStage = 'tidying' | 'handingOff' | 'handoffDone' | 'compacting' | 'compacted' | 'failed'
 export type JevState = {
@@ -606,6 +614,8 @@ declare module 'claude-code' {
       warm: WarmState
       /** Keep-warm for this chat alone, set by the band's flame; null follows Settings. */
       warmHere: boolean | null
+      /** Persistent mode for this chat: null while off, else the current request's spend (persistent.ts). */
+      persistent: PersistentRun | null
       /**
        * The context share the band and the Context pane both show (register.tsx `contextShare`);
        * `basis`, the last response's input tokens, is what a precise count is kept against.

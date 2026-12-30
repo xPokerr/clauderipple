@@ -340,7 +340,7 @@ export function segmentCells(labels: readonly string[]): number[] {
  * the press of its own option (`key-value`). `colors` lights the chosen one in its own colour (the
  * efforts' depths) where the skin takes colours.
  */
-export function segmented<T extends string>(el: Els, frame: Frame, key: string, options: readonly SegmentOption<T>[], value: T | null, onPick: (value: T) => void, tone: Tone = 'violet', colors?: readonly string[]): RenderNode {
+export function segmented<T extends string>(el: Els, frame: Frame, key: string, options: readonly SegmentOption<T>[], value: T | null, onPick: (value: T) => void, tone: Tone = 'violet', colors?: readonly string[], isFlowing = false): RenderNode {
   const { Box } = el
   const labels = options.map(o => o.label)
   const cells = segmentCells(labels)
@@ -350,7 +350,7 @@ export function segmented<T extends string>(el: Els, frame: Frame, key: string, 
   return (
     <Box key={'seg-' + key} position="relative" flexDirection="row" width={total} height={rowsOf(CONTROL_PX)} flexShrink={0}>
       <Box position="absolute" top={0} left={0}>
-        {pic(el, 'seg-' + key, lookOf(frame).art.segmented(labels, cells, chosen, tone, colors), alt, total * CELL_PX, CONTROL_PX)}
+        {pic(el, 'seg-' + key, lookOf(frame).art.segmented(labels, cells, chosen, tone, colors, isFlowing), alt, total * CELL_PX, CONTROL_PX)}
       </Box>
       {options.map((o, i) => {
         const group = o.scope ?? 'ripple-lit-' + key + '-' + o.value

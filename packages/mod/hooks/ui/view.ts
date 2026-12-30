@@ -2,7 +2,7 @@
 // callbacks it hands in. Every renderer in ./ is a pure function of (elements, view, actions);
 // none of them calls the engine, so they can be drawn and tested anywhere.
 
-import type { AgentRec, BandLimit, BgTask, CostBucket, CostSummary, Effort, JudgeKind, JudgeRun, LadderOptions, LimitItem, Pick as EffortPick, Settings, Skin, StatusRequest, TierTarget } from '../../types'
+import type { AgentRec, BandLimit, BgTask, CostBucket, CostSummary, Effort, JudgeKind, JudgeRun, LadderOptions, LimitItem, Pick as EffortPick, PersistentRun, Settings, Skin, StatusRequest, TierTarget } from '../../types'
 import type { Appearance } from './theme'
 import { t } from '../i18n'
 import { DISPLAY, displayText } from './display'
@@ -75,6 +75,7 @@ export type DashboardView = {
   context: { percent: number; tokens: number; window: number } | null
   /** The last main reply's cache; null when unknown. */
   cache: { expiresAt: number; ttlMs: number } | null
+  persistent?: PersistentRun | null
   /** `here`: this chat differs from Settings, set by the band's flame. */
   warm: { on: boolean; pings: number; cost: number; stopped?: string; here?: boolean }
   /**
@@ -127,6 +128,7 @@ export type DashboardView = {
 export type BandActions = {
   toggleAuto: () => void
   toggleWarm: () => void
+  togglePersistent: () => void
   compact: () => void
   clear: () => void
   /** Has the session's model write a handoff and opens a new session in this folder with it. */
