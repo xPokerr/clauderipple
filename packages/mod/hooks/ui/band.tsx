@@ -45,7 +45,7 @@ import { gaugeStep } from './signal'
 import type { Signal } from './signal'
 import { cacheTone, chOf, clip, contextTone, displayWidth, limitTone, providerColor, textTone } from './theme'
 import type { BandActions, DashboardView, Frame, LimitGroup } from './view'
-import { EFFORTS, bandClaudeLimit, bandLimitGroups, bandLimitNumbered, bandLimitsHidden, compactNumber, effortIndex, effortLabel, effortName, exhaustLeft, exhaustSentence, exhaustShort, exhaustShortWidest, firstOfProvider, isRich, limitGroupName, limitGroups, limitItemName, limitItemTip, limitItemTone, limitName, minutesLeft, modelName, narrowLimitGroups, rateText, resetsLabel, seconds } from './view'
+import { EFFORTS, bandClaudeLimit, bandLimitGroups, bandLimitNumbered, bandLimitsHidden, compactNumber, effortIndex, effortLabel, effortName, exhaustLeft, exhaustSentence, exhaustShort, exhaustShortWidest, firstOfProvider, isRich, limitGroupName, limitGroups, limitItemName, limitItemTip, limitItemTone, limitName, minutesLeft, modelName, narrowLimitGroups, rateText, resetShort, resetsLabel, seconds } from './view'
 
 /** Growing ripples: low → max. */
 const RIPPLE_CHAR = ['·', '∘', '○', '◎', '◉']
@@ -775,6 +775,7 @@ function forecastTips(groups: readonly LimitGroup[], numbered: (g: LimitGroup) =
  * window's own tip (its name and reset) gives way to that one.
  */
 function limitsCardText(groups: readonly LimitGroup[], numbered: (g: LimitGroup) => boolean, frame: Frame, cols: number): string {
+  if (groups.length > 1) return multiLimitsCardText(groups, numbered, frame, cols)
   const { lang, now } = frame
   const title = t(lang, 'band.tipLimits')
   const usage = t(lang, 'band.tipLimitsUsage')
@@ -793,6 +794,34 @@ function limitsCardText(groups: readonly LimitGroup[], numbered: (g: LimitGroup)
     text = candidate
   }
   return text
+}
+
+function multiLimitsCardText(groups: readonly LimitGroup[], numbered: (g: LimitGroup) => boolean, { lang, now }: Frame, cols: number): string {
+  const title = t(lang, 'band.tipLimits')
+  const names = groups.map(group => limitGroupName(group, numbered(group)))
+  const details = groups.flatMap((group, i) => {
+    const pace = group.items.flatMap(item => {
+      const left = exhaustLeft(item, now)
+      return left === null ? [] : [{ item, left }]
+    }).sort((a, b) => a.left - b.left)[0]
+    if (pace) return [{ i, text: limitItemName(pace.item, lang) + ' ' + exhaustShort(pace.left, lang), priority: 0 }]
+    const next = group.items.flatMap(item => {
+      const at = Date.parse(item.resetsAt ?? '')
+      return at > now ? [{ item, at }] : []
+    }).sort((a, b) => a.at - b.at)[0]
+    if (!next) return []
+    const reset = resetShort(next.item.resetsAt, now, lang)
+    return reset ? [{ i, text: limitItemName(next.item, lang) + ' (' + reset + ')', priority: 1 }] : []
+  })
+  // Keep every visible group on the line; spend the remaining space on pace before resets.
+  const parts = names.slice()
+  const summary = () => parts.join(' · ')
+  if (tipWidth(title, summary()) > cols) return t(lang, 'band.tipLimitsUsage')
+  for (const { i, text } of details.sort((a, b) => a.priority - b.priority)) {
+    parts[i] = names[i] + ' ' + text
+    if (tipWidth(title, summary()) > cols) parts[i] = names[i]!
+  }
+  return summary()
 }
 
 function limitsRowDrawn(el: Els, frame: Frame, view: DashboardView, budget: number, onPress?: () => void): { node: RenderNode; tips: { key: string; text: string }[] } | null {
