@@ -101,7 +101,7 @@ test("a model row has its amount, \"—\" without a price or from an older route
 test("the total has a cost chip before the duration, and a note with what the amount leaves out", () => {
   const summary = { total: bucket(15.678, 3, 12), providers: { anthropic: bucket(12.3), chatgpt: bucket(0, 3) }, models: [] };
   const all = loadSummary()(summary);
-  assert.deepEqual(all.chips.map((chip) => chip.label), ["logs.summary.requests", "logs.summary.success", "logs.th.tokens", "logs.summary.input", "logs.summary.output", "logs.summary.cost", "logs.summary.duration"]);
+  assert.deepEqual(all.chips.map((chip) => chip.label), ["logs.summary.requests", "logs.summary.success", "logs.summary.tokens", "logs.summary.input", "logs.summary.output", "logs.summary.cost", "logs.summary.duration"]);
   const chip = all.chips.find((c) => c.label === "logs.summary.cost")!;
   assert.equal(chip.value, "≈$15.68");
   assert.equal(chip.sub, "logs.cost.basis");
