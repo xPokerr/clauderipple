@@ -1,7 +1,6 @@
 // The recent requests list reads a request as it did before ba1ba32: the whole prompt in the input
 // cell, with the cache's share on a pill inside it, and the output in a cell of its own. Only the
-// summary gained a tokens chip (060cc48), now supplied by conversation accounting: the last whole
-// prompt per conversation plus every output, rather than summing every request's prompt. The
+// summary also shows total input and output across requests. The
 // dashboard's counters are plain functions in a classic script, so the test evaluates them straight
 // from the source text, as the picker test does. What is fixed here: a cache write is not a hit, a
 // fully cached Anthropic turn (`input: 2`) is not a two-token request, and the row is not the
@@ -120,24 +119,22 @@ test("a record that reports no cache write still counts all it read", () => {
   assert.equal(totalInputOf({ input: 100, cached: 900, output: 10 }), 1_000);
 });
 
-// The summary leads a period with the same figure the Agents card counts an agent by, and keeps the
-// prompt's own total and the output on their own beside it.
-test("the summary displays conversation tokens, not the sum of every prompt, including a provider filter", () => {
+test("the Logs summary adds all input and output, including cache and provider filtering", () => {
   const body = slice("app.js", "function renderSummary(", "function fitSummaryValues(");
   // The cost chip and note (ui-cost.test.ts) are not what this test is about: no cost, no note.
   const render = new Function("summary", "requestProvider", "EMPTY_BUCKET", "t", "formatNumber", "summaryChip", "$", "totalInputOf", "formatSeconds", "fitSummaryValues", "costFigureOf", "renderCostNote", `${body}; renderSummary(summary);`);
-  const total = { count: 3, ok: 3, failed: 0, input: 2000, cached: 8000, output: 100, conversationTokens: 4100 };
-  const provider = { ...total, conversationTokens: 2100 };
+  const total = { count: 3, ok: 3, failed: 0, input: 2000, cached: 8000, cacheWrite: 500, output: 100, conversationTokens: 4100 };
+  const provider = { ...total, input: 1000, cached: 3000, cacheWrite: 200, output: 25, conversationTokens: 2100 };
   for (const filter of ["", "chatgpt"]) {
-    let chips: { label: string; value: unknown }[] = [];
+    let chips: { label: string; value: unknown; sub?: string }[] = [];
     render({ total, providers: { chatgpt: provider } }, filter, {}, (key: string) => key,
-      (n: number) => n, (label: string, value: unknown) => ({ label, value }),
+      (n: number) => n, (label: string, value: unknown, sub?: string) => ({ label, value, sub }),
       () => ({ classList: { toggle: () => {} }, replaceChildren: (...values: typeof chips) => { chips = values; } }),
       loadTokenBlock().totalInputOf, (n: number) => n, () => {}, () => null, () => {});
-    assert.equal(chips[2]!.label, "logs.th.tokens");
-    assert.equal(chips[2]!.value, filter ? 2100 : 4100);
-    assert.equal(chips[3]!.value, 10000, "the independent input counter must not change");
-    assert.equal(chips[4]!.value, 100);
+    assert.deepEqual(chips[2], { label: "logs.summary.tokens", value: filter ? 4225 : 10600, sub: "logs.summary.tokensBasis" });
+    assert.equal(chips[3]!.value, filter ? 4200 : 10500);
+    assert.equal(chips[3]!.sub, "logs.summary.cacheRead");
+    assert.equal(chips[4]!.value, filter ? 25 : 100);
   }
 });
 
