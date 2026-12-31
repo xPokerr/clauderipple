@@ -219,6 +219,20 @@ test('the band draws on both surfaces and its controls reach their callbacks', a
   expect(calls.filter(c => c === 'pick:["low"]').length).toBe(2)
 })
 
+test('only the desktop development band reserves a second-row badge', async ($, on) => {
+  const noop = () => undefined
+  const actions = { toggleAuto: noop, toggleWarm: noop, compact: noop, clear: noop, handoff: noop, toggleLog: noop, toggleAgents: noop, openSettings: noop, toggleEffortMenu: noop, togglePersistent: noop, pickEffort: noop }
+  drawPane(on, 'development', (el, surface) => renderBand(el, frameOf(surface, 60), { ...DASH, developmentBuild: true }, actions))
+  drawPane(on, 'release', (el, surface) => renderBand(el, frameOf(surface, 60), { ...DASH, developmentBuild: false }, actions))
+  drawPane(on, 'unknown', (el, surface) => renderBand(el, frameOf(surface, 60), DASH, actions))
+  for (const [id, surface, shown] of [['development', 'desktop', true], ['release', 'desktop', false], ['unknown', 'desktop', false], ['development', 'terminal', false]] as const) {
+    const ui = await mount($, id, surface, 60)
+    expect(!!await ui.find({ key: 'band-dev-row' })).toBe(shown)
+    expect(!!await ui.find({ type: 'Text', text: 'dev' })).toBe(shown)
+    await ui.unmount()
+  }
+})
+
 test('the band draws the same markup for the same view', async ($, on) => {
   const noop = () => undefined
   const actions = { toggleAuto: noop, toggleWarm: noop, compact: noop, clear: noop, handoff: noop, toggleLog: noop, toggleAgents: noop, openSettings: noop, toggleEffortMenu: noop, togglePersistent: () => undefined, pickEffort: noop }

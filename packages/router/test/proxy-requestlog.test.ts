@@ -15,6 +15,7 @@ import { Logger } from "../src/log.ts";
 import { Proxy } from "../src/proxy.ts";
 import { ObservedClaudeCodeAuth } from "../src/providers/anthropic-observed.ts";
 import { saveChatGptAccount } from "../src/providers/chatgpt/accounts.ts";
+import type { AnthropicRequest, ResponsesRequest } from "../src/providers/chatgpt/translate.ts";
 import { saveGoogleAccount } from "../src/providers/google/accounts.ts";
 import { setCurrentClaudeAccountPaused } from "../src/providers/anthropic-accounts.ts";
 import { RequestLog, type RequestRecord } from "../src/requestlog.ts";
@@ -342,6 +343,72 @@ test("the agent header marks a subagent's turn, and the provider's Fast switch a
     const other = await r.send("chat-test", {}, "/v1/messages", undefined, { "x-claude-code-agent-id": "agent_2" });
     assert.equal(other.record.provider, "chat");
     assert.equal(other.record.subagent, true);
+  } finally { await r.stop(); }
+});
+
+test("a local GPT worker sends fewer schemas through the proxy and can call a late tool", async () => {
+  const lateName = `mcp__test__${"late_connector_tool_".repeat(4)}`;
+  let responseTool: { call_id: string; name: string; arguments: string } | undefined;
+  const r = await rig({ noPool: true, respond: (res) => {
+    const events = [
+      ...(responseTool ? [{ type: "response.output_item.added", item: { type: "function_call", id: responseTool.call_id, ...responseTool } }] : []),
+      { type: "response.completed", response: { usage: { input_tokens: 10, output_tokens: 2 } } },
+    ];
+    res.writeHead(200, { "content-type": "text/event-stream" }).end(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  } });
+  try {
+    const headers = { "x-claude-code-agent-id": "agent_local_tools", "x-claude-code-session-id": "test-local-tools" };
+    const tools = [{ name: "Read" }, { name: "ToolSearch" }, ...Array.from({ length: 20 }, (_, i) => ({ name: `mcp__fixture__tool_${i}`, description: "Synthetic connector schema. ".repeat(12) }))];
+    const task = { role: "user", content: "[[ripple-tools: local]]\nRead a synthetic fixture." };
+    const body = { messages: [task], tools, metadata: { user_id: "synthetic-session" } };
+    const send = async (extra: Record<string, unknown>, workerHeaders: Record<string, string> = headers) => {
+      const answer = await r.send("gpt-test", { ...body, ...extra }, "/v1/messages", undefined, workerHeaders);
+      assert.equal(answer.record.ok, true, answer.record.note);
+      assert.equal(answer.record.account, "legacy");
+      return { answer, payload: r.seen.at(-1)! as Pick<ResponsesRequest, "input" | "prompt_cache_key"> & { tools: NonNullable<ResponsesRequest["tools"]> } };
+    };
+    const { payload: main } = await send({}, {});
+    assert.equal(main.tools.length, tools.length);
+    for (const invalid of ["", "agent one", "agent_one, agent_two"]) {
+      const { payload } = await send({}, { ...headers, "x-claude-code-agent-id": invalid });
+      assert.deepEqual(payload.tools, main.tools);
+    }
+    responseTool = { call_id: "call1", name: "ToolSearch", arguments: JSON.stringify({ query: `select:${lateName}` }) };
+    const { payload: local, answer: searching } = await send({});
+    assert.match(searching.text, /"name":"ToolSearch"/);
+    assert.deepEqual(local.tools.map((t) => t.name), ["Read", "ToolSearch"]);
+    assert.ok(JSON.stringify(local.tools).length < JSON.stringify(main.tools).length / 5);
+    assert.equal(local.prompt_cache_key, main.prompt_cache_key);
+    assert.deepEqual(local.input, main.input);
+
+    const history: AnthropicRequest["messages"] = [task,
+      { role: "assistant", content: [{ type: "tool_use", id: "call1", name: "ToolSearch", input: { query: `select:${lateName}` } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "call1", content: "Schema loaded" }] },
+      { role: "system", content: [{ type: "tool_addition", tool: { type: "tool_definition", definition: { name: lateName, input_schema: { type: "object", properties: { value: { type: "string" } } } } } }] },
+    ];
+    const { payload: discovered } = await send({ messages: history });
+    assert.deepEqual(discovered.tools.slice(0, 2), local.tools);
+    assert.equal(discovered.tools.length, 3);
+    assert.equal(discovered.prompt_cache_key, local.prompt_cache_key);
+    assert.deepEqual(discovered.input.slice(0, local.input.length), local.input);
+    assert.ok(discovered.input.some((item) => item.type === "function_call_output" && item.call_id === "call1"));
+    responseTool = { call_id: "call2", name: discovered.tools[2]!.name, arguments: '{"value":"synthetic"}' };
+    const { answer: invoked } = await send({ messages: history });
+    assert.ok(invoked.text.includes(`"name":"${lateName}"`), "the worker receives the original MCP name");
+    responseTool = undefined;
+    history.push(
+      { role: "assistant", content: [{ type: "tool_use", id: "call2", name: lateName, input: { value: "synthetic" } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "call2", content: "Mock connector result" }] },
+    );
+    const { payload: replayed } = await send({ messages: history });
+    assert.deepEqual(replayed.tools, discovered.tools);
+    assert.deepEqual(replayed.input.slice(-2), [
+      { type: "function_call", call_id: "call2", name: discovered.tools[2]!.name, arguments: '{"value":"synthetic"}' },
+      { type: "function_call_output", call_id: "call2", output: "Mock connector result" },
+    ]);
+    const { payload: full } = await send({ messages: [...history, { role: "user", content: "[[ripple-tools: full]]" }] });
+    assert.deepEqual(full.tools.slice(0, tools.length), main.tools);
+    assert.equal(full.prompt_cache_key, local.prompt_cache_key);
   } finally { await r.stop(); }
 });
 

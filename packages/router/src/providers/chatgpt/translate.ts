@@ -13,6 +13,7 @@
 import crypto from "node:crypto";
 import { deferredToolDefinitions } from "../../compat.ts";
 import { identityLine } from "../../identity.ts";
+import { workflowTaskText } from "../../routing.ts";
 import { encodeEnvelope, envelopeFor, isOurSignature, replayableReasoning, type Envelope, type ReplayedReasoning } from "../../reasoning.ts";
 
 // ---- Anthropic side -----------------------------------------------------------------
@@ -115,6 +116,8 @@ export type TranslateOptions = {
    * `x-claude-code-agent-id` header (CLI 2.1.304), and only a subagent's request carries it.
    */
   subagent?: boolean;
+  /** False when the worker header is ambiguous; does not change subagent-specific routing or Fast. */
+  workerToolProfile?: boolean;
   /** Filled in as the input is built: how many items were replayed, and how many were unreadable. */
   carried?: { replayed: number; undecodable: number };
   /** Names the reason a carrier was dropped. Absent in tests, where the counts are enough. */
@@ -373,7 +376,51 @@ export function toolNameRestoreMap(req: AnthropicRequest): Map<string, string> {
   return map;
 }
 
+// This is a delegation header, not a classifier: a new unmarked task restores the default catalog.
+function localWorkerProfile(messages: AnthropicMessage[]): boolean {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const { role, content } = messages[i]!;
+    if (role !== "user") continue;
+    const blocks = typeof content === "string" ? [{ type: "text", text: content }] : content;
+    if (!Array.isArray(blocks)) return false;
+    let text = blockText(blocks);
+    const nonText = blocks.filter((b) => b.type !== "text" && b.type !== "tool_addition" && b.type !== "tool_removal");
+    if (!text.trim() && nonText.every((b) => b.type === "tool_result")) continue;
+    if (nonText.length > 0) return false;
+    // The relayed user text is indented. A computed frame is only valid at an unindented boundary.
+    const frame = text.replace(/^\[Workflow harness — user request\][^\n]*\n(?:[ \t][^\n]*\n|\r?\n)*/, "");
+    if (frame !== text || frame.startsWith("[Workflow harness — computed task]")) {
+      const task = workflowTaskText(frame);
+      if (task === undefined || !/^\[Workflow harness — computed task\][^\n]*The computed task text follows:\r?\n/.test(frame) ||
+          task.split(/\r?\n/).some((line) => line.trim() && !/^[ \t]/.test(line))) return false;
+      text = task;
+    }
+    if (text.match(/\[\[\s*ripple-tools\s*:/g)?.length !== 1) return false;
+    const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    if (/^\[\[\s*(?:ripple|gpt)\s*:[^\]]+\]\]$/.test(lines[0] ?? "")) {
+      lines.shift();
+      if (lines[0]?.startsWith("Model reason:")) lines.shift();
+    }
+    return lines[0] === "[[ripple-tools: local]]";
+  }
+  return false;
+}
+
+function localWorkerDeclarations(req: AnthropicRequest, input: ResponsesInputItem[]): AnthropicTool[] {
+  const current = req.tools ?? [];
+  const late = deferredToolDefinitions(req.messages, undefined);
+  const lateNames = new Set(late.map((t) => t.name));
+  const called = new Set(input.flatMap((item) => item.type === "function_call" ? [item.name] : []));
+  const kept = current.filter((t) => typeof t?.name !== "string" || !t.name.startsWith("mcp__") || isServerTool(t) || t.defer_loading === true ||
+    (!lateNames.has(t.name) && called.has(toolNameForResponses(t.name))));
+  const keptNames = new Set(kept.map((t) => t.name));
+  const explicit = new Map(current.map((t) => [t.name, t]));
+  // Late declarations append even for an MCP whose eager declaration was previously hidden.
+  return [...kept, ...late.filter((t) => !keptNames.has(t.name)).map((t) => explicit.get(t.name) ?? t)];
+}
+
 export function toResponsesRequest(req: AnthropicRequest, opts: TranslateOptions): ResponsesRequest {
+  const localTools = opts.subagent === true && opts.workerToolProfile !== false && (!req.tool_choice || req.tool_choice.type === "auto") && localWorkerProfile(req.messages);
   const parts: string[] = [];
   // Effort is named here because the model cannot see its own reasoning setting and will otherwise guess.
   // Constant per (model, effort): changing effort mid-session costs one cache miss, which is acceptable.
@@ -475,7 +522,11 @@ export function toResponsesRequest(req: AnthropicRequest, opts: TranslateOptions
     flush();
   }
 
-  const declarations = declaredTools(req);
+  const fullDeclarations = declaredTools(req);
+  const localDeclarations = localTools ? localWorkerDeclarations(req, input) : fullDeclarations;
+  const reduced = localDeclarations.length < fullDeclarations.length;
+  const declarations = reduced ? localDeclarations : fullDeclarations;
+  if (reduced) parts.push("This delegation opted into local tools. ToolSearch may find client-deferred tools, not MCP tools hidden by this profile. If a hidden tool is required, ask the coordinator to continue with [[ripple-tools: full]].");
   const dropped = serverToolNames(declarations);
   const tools = declarations
     .filter((t) => typeof t.name === "string" && !dropped.has(t.name))

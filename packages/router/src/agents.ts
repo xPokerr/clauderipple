@@ -464,7 +464,7 @@ function effortSuffix(provider: Provider, modelId: string): string {
  */
 function usage(name: string, title: string, suffix: string): string {
   return `Prompt line 1: [[ripple: ${name}@<level>]]${suffix ? ` (default ${suffix.slice(1)})` : ""}. ` +
-    `Start the Agent description with "${title}${suffix ? "·<level>" : ""} · ".`;
+    `Agent description prefix "${title}${suffix ? "·<level>" : ""} · ".`;
 }
 
 /**

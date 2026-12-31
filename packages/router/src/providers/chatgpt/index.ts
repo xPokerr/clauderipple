@@ -1255,7 +1255,7 @@ export class ChatGptAdapter {
    * `subagent` is the one bit about the caller the tier needs: Claude Code names the agent in the
    * `x-claude-code-agent-id` header, and only a subagent's request carries it.
    */
-  private responsesOptions(carried: { replayed: number; undecodable: number }, model: string, effort: string | undefined, replay = true, options?: { subagent?: boolean; imageHint?: string; kind?: RequestKind }): TranslateOptions {
+  private responsesOptions(carried: { replayed: number; undecodable: number }, model: string, effort: string | undefined, replay: boolean, options: { subagent?: boolean; imageHint?: string; kind?: RequestKind; workerToolProfile: boolean }): TranslateOptions {
     return {
       model,
       effort: effort ?? this.cfg.defaultEffort ?? "high",
@@ -1267,7 +1267,8 @@ export class ChatGptAdapter {
       env: { p: this.name, m: model },
       // The Fast switches are the provider's own, so the tier is the same however the turn arrived.
       fast: fastSwitches(this.cfg),
-      subagent: options?.subagent === true,
+      subagent: options.subagent === true,
+      workerToolProfile: options.workerToolProfile,
       carried,
       log: (line) => this.log.info(`chatgpt ${this.name}: ${line} (${model})`),
     };
@@ -1291,8 +1292,10 @@ export class ChatGptAdapter {
     const serverTools = serverToolNames(json.tools);
     if (serverTools.size > 0) this.log.warn(`chatgpt ${this.name}: dropped server tools for ${model}: ${[...serverTools].join(", ")} (Anthropic runs these; this provider cannot)`);
 
+    const agentId = req.headers["x-claude-code-agent-id"];
+    const translationOptions = { ...options, workerToolProfile: typeof agentId === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:@-]*$/.test(agentId) };
     const carried = { replayed: 0, undecodable: 0 };
-    let upstreamReq = toResponsesRequest(json, this.responsesOptions(carried, model, effort, true, options));
+    let upstreamReq = toResponsesRequest(json, this.responsesOptions(carried, model, effort, true, translationOptions));
     let body = JSON.stringify(upstreamReq);
     const cacheKey = upstreamReq.prompt_cache_key;
     const startInput = this.startInputs.start(cacheKey, estimateTokens(json));
@@ -1334,7 +1337,7 @@ export class ChatGptAdapter {
     // must never be the reason a user's turn fails (reasoning.ts).
     if (carried.replayed > 0 && sent.kind === "refused" && refusesReplayedReasoning(sent.status, sent.text)) {
       this.log.warn(`chatgpt ${this.name}: upstream ${sent.status} refused ${carried.replayed} replayed reasoning item(s) for ${model}; asking again without them: ${sent.text.slice(0, 200)}`);
-      upstreamReq = toResponsesRequest(json, this.responsesOptions({ replayed: 0, undecodable: 0 }, model, effort, false, options));
+      upstreamReq = toResponsesRequest(json, this.responsesOptions({ replayed: 0, undecodable: 0 }, model, effort, false, translationOptions));
       body = JSON.stringify(upstreamReq);
       carried.replayed = 0;
       sent = await ask();

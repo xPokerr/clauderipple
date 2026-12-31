@@ -807,6 +807,14 @@ function limitsCardText(groups: readonly LimitGroup[], numbered: (g: LimitGroup)
   return text
 }
 
+const DEV_BADGE_CELLS = 4
+const hasDevBadge = (frame: Frame, view: DashboardView) => frame.surface === 'desktop' && view.developmentBuild === true
+
+function devBadge(el: Els, frame: Frame): RenderNode {
+  const { Box, Text } = el
+  return <Box key="band-dev" width={DEV_BADGE_CELLS} flexShrink={0} justifyContent="flex-end"><Text size="caption" wrap="clip" {...lookOf(frame).sub}>dev</Text></Box>
+}
+
 function limitsRowDrawn(el: Els, frame: Frame, view: DashboardView, budget: number, onPress?: () => void): { node: RenderNode; tips: { key: string; text: string }[] } | null {
   const { Box, Button } = el
   const plan = limitsRowPlan(frame, view, budget, !!onPress)
@@ -833,10 +841,12 @@ function limitsRowDrawn(el: Els, frame: Frame, view: DashboardView, budget: numb
   )
   return {
     node: (
-      <Box key="band-limits" flexDirection="row" alignItems="center" paddingLeft={onPress ? SIGNAL_CELLS - PRESS_PAD : SIGNAL_CELLS} paddingTop={onPress ? LIMITS_TOP - LIGHT_EDGE : LIMITS_TOP}>
+      <Box key="band-limits" flexDirection="row" alignItems="center" width={hasDevBadge(frame, view) ? '100%' : undefined} paddingLeft={onPress ? SIGNAL_CELLS - PRESS_PAD : SIGNAL_CELLS} paddingTop={onPress ? LIMITS_TOP - LIGHT_EDGE : LIMITS_TOP}>
         {/* Keep the first row's positioned route from covering the card's top edge. */}
         {card ? lift(el) : null}
         {card ? <Button key="limits-open" plain label={t(frame.lang, 'limits.title')} onPress={() => card()}>{row}</Button> : row}
+        {hasDevBadge(frame, view) ? <Box flexGrow={1} minWidth={0} /> : null}
+        {hasDevBadge(frame, view) ? devBadge(el, frame) : null}
       </Box>
     ),
     tips: onPress
@@ -868,7 +878,7 @@ function limitsRowPlan(frame: Frame, view: DashboardView, budget: number, pressa
   const width = (density: LimitDensity) => (gs: readonly LimitGroup[]) => gs.reduce((n, g) => n + limitGroupCells(g, limitGroupName(g, numbered(g)), frame.lang, frame.now, density, save && first(g)), 0) + RULE_CELLS * Math.max(0, gs.length - 1) + LIMITS_GAP * Math.max(0, 2 * gs.length - 2)
   // Pressable, the row's light keeps a fact's air either side of the figures, which the row takes
   // from its budget.
-  const room = pressable ? budget - PRESS_PAD * 2 : budget
+  const room = budget - (pressable ? PRESS_PAD * 2 : 0) - (hasDevBadge(frame, view) ? DEV_BADGE_CELLS : 0)
   // Every provider at the roomiest density that holds them all; past compact, windows and then
   // groups give way (narrowLimitGroups), compact as the row is then.
   const density = DENSITIES.find(d => width(d)(all) <= room) ?? 'compact'
@@ -1224,6 +1234,9 @@ function bandDrawn(el: Els, frame: Frame, view: DashboardView, actions: BandActi
   // The second row is decided before the first row's budget: when it draws, the first row's limit
   // fact steps aside and the route takes its room.
   const limitsRow = limitsRowDrawn(el, frame, view, cols - SIGNAL_CELLS, actions.toggleLimits)
+  const secondRow = limitsRow?.node ?? (hasDevBadge(frame, view)
+    ? <Box key="band-dev-row" width="100%" flexDirection="row" justifyContent="flex-end" paddingTop={LIMITS_TOP}>{devBadge(el, frame)}</Box>
+    : null)
   // A row the owner's choice emptied leaves its press with the first row's limit (limitDrawn).
   const limitsOpen = !limitsRow && bandLimitsHidden(view) ? actions.toggleLimits : undefined
   const optional = [modeDrawn(el, frame, view), contextDrawn(el, frame, view, actions.toggleContext), cacheDrawn(el, frame, view), ...(limitsRow ? [] : [limitDrawn(el, frame, view, limitsOpen)])].filter((f): f is DrawnFact => f !== null)
@@ -1272,7 +1285,7 @@ function bandDrawn(el: Els, frame: Frame, view: DashboardView, actions: BandActi
   const cards: CardTip[] = []
   if (frame.surface === 'desktop') {
     const L = frame.lang
-    const second = limitsRow ? LIMITS_TIP : view.effortMenu ? MENU_TIP : undefined
+    const second = secondRow ? LIMITS_TIP : view.effortMenu ? MENU_TIP : undefined
     const top = second ?? FIRST_TIP
     const beside = second === undefined
     const labels: Record<string, Parameters<typeof t>[1]> = {
@@ -1345,10 +1358,10 @@ function bandDrawn(el: Els, frame: Frame, view: DashboardView, actions: BandActi
   return capsule(el, frame, {
     key: 'band',
     sea: { ...bandSea(mood), reach: 120, at: { x: PAD_X * CELL_PX + (SIGNAL_CELLS * CELL_PX) / 2, y: PAD_Y * ROW_PX * 0.5 + ROW_H / 2 + (pinned ? PIN_ROW_PX : 0) } },
-    rows: (view.effortMenu ? (limitsRow ? 4.6 : 3.4) : limitsRow ? 3 : 1.8) + (pinned ? rowsOf(PIN_ROW_PX) : 0),
+    rows: (view.effortMenu ? (secondRow ? 4.6 : 3.4) : secondRow ? 3 : 1.8) + (pinned ? rowsOf(PIN_ROW_PX) : 0),
     paddingX: PAD_X,
     paddingY: PAD_Y,
-    children: [...(pinned ? [pinRowDrawn(el, frame, view, actions, cols)] : []), row, ...(limitsRow ? [limitsRow.node] : []), view.effortMenu ? effortMenuDrawn(el, frame, view, actions) : '', ...whyDrawn(el, frame, cards, cols, pinned)],
+    children: [...(pinned ? [pinRowDrawn(el, frame, view, actions, cols)] : []), row, ...(secondRow ? [secondRow] : []), view.effortMenu ? effortMenuDrawn(el, frame, view, actions) : '', ...whyDrawn(el, frame, cards, cols, pinned)],
   })
 }
 

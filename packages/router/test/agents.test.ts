@@ -50,15 +50,15 @@ test("(a2) a generated file carries the exact body, its own name, and @high when
   assert.match(file, /조사·감사·대조 작업이라도 그 경로에는 반드시 만든다/);
   assert.doesNotMatch(file, /\ntools:/, "by default a worker inherits the session's tools");
   assert.doesNotMatch(file, /\/api\/image/, "no ChatGPT provider, no image instruction");
-  assert.match(file, /Prompt line 1: \[\[ripple: deepseek-v4-1-flash@<level>\]\] \(default high\)\. Start the Agent description with "deepseek-v4\.1-flash·<level> · "\.$/m, "no display name: the id");
+  assert.match(file, /Prompt line 1: \[\[ripple: deepseek-v4-1-flash@<level>\]\] \(default high\)\. Agent description prefix "deepseek-v4\.1-flash·<level> · "\.$/m, "no display name: the id");
 });
 
 test("(a5) the parent is asked for the title prefix the agent-title hook writes", () => {
   const dir = tmp();
   const named: Provider = { type: "chatgpt", models: [{ id: "gpt-6.1-sol", name: "GPT-6.1 Sol", effortLevels: ["low", "medium"] }, { id: "plain", effortLevels: [] }] };
   syncAgentFiles(cfgWith({ gpt: named }), dir, undefined, { manifestPath: path.join(dir, "m.json") });
-  assert.match(fs.readFileSync(path.join(dir, "gpt-6-1-sol.md"), "utf8"), /Start the Agent description with "Sol·<level> · "/);
-  assert.match(fs.readFileSync(path.join(dir, "plain.md"), "utf8"), /Prompt line 1: \[\[ripple: plain@<level>\]\]\. Start the Agent description with "plain · "\.$/m, "no effort offered, no level");
+  assert.match(fs.readFileSync(path.join(dir, "gpt-6-1-sol.md"), "utf8"), /Agent description prefix "Sol·<level> · "/);
+  assert.match(fs.readFileSync(path.join(dir, "plain.md"), "utf8"), /Prompt line 1: \[\[ripple: plain@<level>\]\]\. Agent description prefix "plain · "\.$/m, "no effort offered, no level");
 });
 
 test("(a4) with a ChatGPT provider configured, a worker is told how to make an image on this router's admin port", () => {
@@ -493,7 +493,7 @@ test("(p1) each stored Claude account gets a pinned worker per model, named and 
   assert.match(file, /\nname: claude-opus-5-5-3f2a9c1b\n/, "the file name is the stable id prefix, not the label");
   assert.match(file, /\nmodel: anthropic#3f2a9c1b:claude-opus-5-5\n/, "the pin is the account's stable id prefix");
   assert.match(file, /Runs on mambo20211 \(account 3f2a9c1b\)/, "the description says which account");
-  assert.match(file, /Start the Agent description with "5\.5·mambo20211 · "/, "the account label still joins the title, in the form the mod reads back");
+  assert.match(file, /Agent description prefix "5\.5·mambo20211 · "/, "the account label still joins the title, in the form the mod reads back");
   assert.deepEqual(JSON.parse(fs.readFileSync(manifest, "utf8")).agents, ["claude-opus-5-5", "claude-opus-5-5-3f2a9c1b"]);
   assert.deepEqual(generatedAgents(cfg, dir, manifest, undefined, () => accounts), [
     { name: "claude-opus-5-5", model: "claude-opus-5-5", provider: "anthropic" },
@@ -570,7 +570,7 @@ test("(p4) a relabel, or removing an account that shares its label, never rename
   assert.equal(fs.existsSync(path.join(dirA, "claude-opus-5-5-mambo20211.md")), false, "no second worker appears under the label");
   const relabelled = fs.readFileSync(fileA, "utf8");
   assert.match(relabelled, /Runs on mambo20211 \(account aaaaaaaa\)/, "the description follows the label");
-  assert.match(relabelled, /Start the Agent description with "claude-opus-5-5·mambo20211 · "/, "the title prefix follows the label");
+  assert.match(relabelled, /Agent description prefix "claude-opus-5-5·mambo20211 · "/, "the title prefix follows the label");
 
   // Dir B: two accounts sharing a label. Removing one leaves the survivor byte-identical.
   const dirB = tmp(); t.after(() => fs.rmSync(dirB, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));

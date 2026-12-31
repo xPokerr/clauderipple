@@ -60,6 +60,7 @@ export type RouteView = {
 }
 
 export type DashboardView = {
+  developmentBuild?: boolean
   effort: {
     level: Effort | null
     mode: EffortMode

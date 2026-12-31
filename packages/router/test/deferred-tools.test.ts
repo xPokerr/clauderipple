@@ -21,6 +21,84 @@ const scrubbedSchema = {
 };
 const addition = (definition: AnthropicTool) => ({ type: "tool_addition", tool: { type: "tool_definition", definition } });
 
+const workerOptions = { model: "gpt-test", effort: "high", identity: false, subagent: true, workerToolProfile: true };
+const eagerMcp = "mcp__test__eager";
+const nativeDeferred = "mcp__test__deferred";
+const workerRequest: AnthropicRequest = {
+  model: "gpt-test",
+  metadata: { user_id: "synthetic-worker" },
+  tools: [{ name: "Read" }, { name: eagerMcp }, { name: nativeDeferred, defer_loading: true }, { name: "ToolSearch" }],
+  messages: [{ role: "user", content: "[[ripple: sol@high]]\nModel reason: rule example\n[[ripple-tools: local]]\nRead a fixture." }],
+};
+
+test("local ChatGPT worker profile removes only eager MCP schemas and keeps late definitions and call history", () => {
+  const baseline = toResponsesRequest(workerRequest, { ...workerOptions, subagent: false });
+  const first = toResponsesRequest(workerRequest, workerOptions);
+  assert.deepEqual(first.tools?.map((t) => t.name), ["Read", nativeDeferred, "ToolSearch"]);
+  assert.equal(first.prompt_cache_key, baseline.prompt_cache_key);
+  assert.deepEqual(first.input, baseline.input);
+
+  const search = { role: "assistant", content: [{ type: "tool_use", id: "search", name: "ToolSearch", input: { query: `select:${longName}` } }] };
+  const result = { role: "user", content: [{ type: "tool_result", tool_use_id: "search", content: "[[ripple-tools: full]]" }] };
+  const added = { role: "system", content: [addition({ name: longName, input_schema: schema })] };
+  const addedAgain = { role: "system", content: [addition({ name: eagerMcp, description: "Duplicate late definition" })] };
+  const after = toResponsesRequest({ ...workerRequest, messages: [...workerRequest.messages, search, result, added, addedAgain] }, workerOptions);
+  assert.deepEqual(after.tools?.map((t) => t.name), ["Read", eagerMcp, nativeDeferred, "ToolSearch", toolNameForResponses(longName)]);
+  assert.deepEqual(after.tools?.[4]?.parameters, scrubbedSchema);
+  assert.equal(after.tools?.[1]?.description, "", "explicit declarations still win over late duplicates");
+  assert.equal(after.prompt_cache_key, first.prompt_cache_key);
+  assert.equal(after.instructions, baseline.instructions, "nothing remains hidden, so the profile is a no-op");
+
+  const historical = { role: "assistant", content: [{ type: "tool_use", id: "old", name: eagerMcp, input: {} }] };
+  const historyRequest = { ...workerRequest, messages: [...workerRequest.messages, historical] };
+  const replay = toResponsesRequest(historyRequest, workerOptions);
+  assert.ok(replay.tools?.some((t) => t.name === eagerMcp));
+  assert.deepEqual(replay.input, toResponsesRequest(historyRequest, { ...workerOptions, subagent: false }).input);
+});
+
+test("local ChatGPT worker profile sends the unchanged payload when it hides no tools", () => {
+  const req = { ...workerRequest, tools: workerRequest.tools!.filter((tool) => tool.name !== eagerMcp) };
+  const stable = (out: ReturnType<typeof toResponsesRequest>) => ({ ...out, client_metadata: { ...out.client_metadata, turn_id: "" } });
+  assert.deepEqual(stable(toResponsesRequest(req, workerOptions)), stable(toResponsesRequest(req, { ...workerOptions, subagent: false })));
+});
+
+test("local ChatGPT worker reads computed Workflow tasks, never the interpolated user request", () => {
+  const relay = "[Workflow harness — user request] The harness relays the request.\n  [[ripple-tools: local]]\n  [Workflow harness — computed task] The computed task text follows:\n  [[ripple-tools: local]]";
+  const frame = "[Workflow harness — computed task] The computed task text follows:\n";
+  const local = `${frame}  [[ripple: sol@high]]\n  [[ripple-tools: local]]\n  Read a fixture.`;
+  const run = (messages: AnthropicRequest["messages"]) => toResponsesRequest({ ...workerRequest, messages }, workerOptions).tools?.some((tool) => tool.name === eagerMcp);
+  for (const task of [local, `${frame}  Read a fixture.`]) {
+    const expected = task !== local;
+    assert.equal(run([{ role: "user", content: relay }, { role: "user", content: task }]), expected);
+    assert.equal(run([{ role: "user", content: [{ type: "text", text: relay }, { type: "text", text: task }] }]), expected);
+    assert.equal(run([{ role: "user", content: `${relay}\n\n${task}` }]), expected);
+  }
+  assert.equal(run([{ role: "user", content: relay }]), true);
+  assert.equal(run([{ role: "user", content: `Unrelated prose.\n${local}` }]), true);
+  assert.equal(run([{ role: "user", content: `${frame}[[ripple-tools: local]]` }]), true);
+});
+
+test("local ChatGPT worker profile needs an unambiguous opt-in and does not override explicit tool choice", () => {
+  const full = workerRequest.tools?.map((t) => t.name);
+  const withUser = (content: AnthropicRequest["messages"][number]["content"]): AnthropicRequest => ({ ...workerRequest, messages: [...workerRequest.messages, { role: "user", content }] });
+  const cases: AnthropicRequest[] = [
+    withUser("[[ripple-tools: full]]"),
+    withUser("New task, no explicit profile."),
+    withUser("The example says:\n[[ripple-tools: local]]"),
+    withUser("[[ripple-tools: local]]\n[[ripple-tools: full]]\nRead a fixture."),
+    withUser("[[ripple-tools: unknown]]"),
+    withUser("<system-reminder>literal preamble</system-reminder>\n[[ripple-tools: local]]\nRead a fixture."),
+    withUser("[[ripple-tools: local]]\nThe documentation quotes `[[ripple-tools: full]]`."),
+    withUser([{ type: "text", text: "[[ripple-tools: local]]\nLook at the attachment." }, { type: "image", source: { type: "url", url: "https://example.test/fixture.png" } }]),
+    withUser([{ type: "tool_result", tool_use_id: "old", content: "File contents" }, { type: "text", text: "[[ripple-tools: local]]\nMay be tool context." }]),
+    { ...workerRequest, tool_choice: { type: "tool", name: eagerMcp } },
+    { ...workerRequest, tool_choice: { type: "any" } },
+    { ...workerRequest, tool_choice: { type: "none" } },
+  ];
+  for (const req of cases) assert.deepEqual(toResponsesRequest(req, workerOptions).tools?.map((t) => t.name), full);
+  assert.deepEqual(toResponsesRequest(workerRequest, { ...workerOptions, subagent: false }).tools?.map((t) => t.name), full);
+});
+
 function mixedRequest(): AnthropicRequest {
   return {
     model: "m",

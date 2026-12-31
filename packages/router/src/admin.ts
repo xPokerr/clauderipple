@@ -150,6 +150,7 @@ export type AdminDeps = {
   providerHealth?: () => Record<string, ProviderExhaustion>;
   modelHealth?: ModelHealth["snapshot"];
   version: string;
+  developmentBuild?: boolean;
   /**
    * The installation identity this process captured at start: its home's opaque id (immutable for
    * this process, even if the file changes) and its own pid. Status reports both, and a shutdown
@@ -4090,6 +4091,7 @@ export function startAdmin(deps: AdminDeps): Promise<{ port: number; close(): vo
         const workers = session ? deps.agentWorkers?.(session) : undefined;
         sendJson(res, 200, {
           requests: deps.requests.list(n, filter).map(labelAccount),
+          ...(deps.developmentBuild === true ? { developmentBuild: true } : {}),
           ...(query.get("includeFailed") === "1" ? { failedRequests: deps.requests.list(n, { ...filter, failedOnly: true }).map(labelAccount) } : {}),
           ...(live ? { live } : {}),
           ...(workers ? { workers } : {}),

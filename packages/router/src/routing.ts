@@ -152,6 +152,11 @@ const MARKER = /^\s*\[\[\s*(?:ripple|gpt)\s*:\s*([A-Za-z0-9._:/\-]+)\s*(?:@\s*([
 // and eight workers ran on the session's Opus.
 const WORKFLOW_TASK = /^\s*\[Workflow harness — computed task\][^\n]*\n/;
 
+export function workflowTaskText(text: string): string | undefined {
+  const frame = WORKFLOW_TASK.exec(text);
+  return frame ? text.slice(frame[0].length) : undefined;
+}
+
 type MessageBlock = { type?: string; text?: string };
 type Message = { role?: string; content?: string | MessageBlock[] };
 
@@ -170,8 +175,8 @@ function scanMarker(body: unknown): { name: string; effort?: string } | null {
         ? c.filter((b) => b && b.type === "text").map((b) => b.text ?? "")
         : [];
     // Claude Code may merge the frame's two turns into one message, so each block is looked at alone.
-    const framed = parts.map((p) => p.replace(REMINDER, "")).find((p) => WORKFLOW_TASK.test(p));
-    const hit = MARKER.exec(parts.join(" ").replace(REMINDER, "")) ?? (framed ? MARKER.exec(framed.replace(WORKFLOW_TASK, "")) : null);
+    const framed = parts.map((p) => workflowTaskText(p.replace(REMINDER, ""))).find((p) => p !== undefined);
+    const hit = MARKER.exec(parts.join(" ").replace(REMINDER, "")) ?? (framed ? MARKER.exec(framed) : null);
     if (hit) {
       const name = hit[1]!.toLowerCase();
       const effort = hit[2]?.toLowerCase();
