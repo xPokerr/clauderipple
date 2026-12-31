@@ -4483,7 +4483,6 @@ const workerProfileCopy = {
   es: ["Perfil de herramientas de los workers", "Para workers de ChatGPT y de DeepSeek en Command Code", "Desactivado", "Automático", "Siempre", "Los workers conservan todas sus herramientas salvo que la tarea pida solo las locales.", "El agente principal pide el perfil ligero cuando la tarea solo necesita herramientas locales.", "Los workers usan el perfil ligero salvo que la tarea pida todas las herramientas.", "Recomendado.", "El perfil ligero oculta las herramientas MCP enviadas de entrada. No puede recuperar las herramientas excluidas por el límite de herramientas de los workers."],
   pt: ["Perfil de ferramentas dos workers", "Para workers do ChatGPT e do DeepSeek no Command Code", "Desligado", "Automático", "Sempre", "Os workers mantêm todas as suas ferramentas, a menos que a tarefa peça apenas as locais.", "O agente principal pede o perfil leve quando a tarefa precisa apenas de ferramentas locais.", "Os workers usam o perfil leve, a menos que a tarefa peça todas as ferramentas.", "Recomendado.", "O perfil leve oculta as ferramentas MCP enviadas de início. Ele não restaura ferramentas excluídas pelo limite de ferramentas dos workers."],
   fr: ["Profil d’outils des workers", "Pour les workers ChatGPT et DeepSeek via Command Code", "Désactivé", "Automatique", "Toujours", "Les workers gardent tous leurs outils, sauf si la tâche demande uniquement les outils locaux.", "L’agent principal demande le profil léger quand seuls les outils locaux sont nécessaires.", "Les workers utilisent le profil léger, sauf si la tâche demande tous les outils.", "Recommandé.", "Le profil léger masque les outils MCP envoyés dès le départ. Il ne rétablit pas les outils exclus par la limitation des outils des workers."],
-  it: ["Profilo strumenti dei worker", "Per i worker ChatGPT e DeepSeek di Command Code", "Spento", "Automatico", "Sempre", "I worker mantengono tutti i loro strumenti, a meno che l’incarico chieda solo quelli locali.", "L’agente principale chiede il profilo leggero per gli incarichi che richiedono solo strumenti locali.", "I worker usano il profilo leggero, a meno che l’incarico chieda tutti gli strumenti.", "Consigliato.", "Il profilo leggero nasconde gli strumenti MCP inviati fin dall’inizio. Non ripristina quelli esclusi da Limita gli strumenti dei worker."],
 };
 const workerProfileKeys = ["title", "scope", "off", "auto", "always", "offNote", "autoNote", "alwaysNote", "recommended", "help"];
 const workerProfileDictionary = (lang) => Object.fromEntries(workerProfileKeys.map((key, index) => [`workerProfile.${key}`, workerProfileCopy[lang][index]]));
@@ -4492,14 +4491,7 @@ for (const lang of Object.keys(I18N)) Object.assign(I18N[lang], workerProfileDic
 /** The languages offered, each named in itself, in the order the selector lists them. */
 const LANGUAGES = [
   ["en", "English"], ["ko", "한국어"], ["zh", "简体中文"], ["ja", "日本語"], ["es", "Español"], ["pt", "Português (BR)"], ["fr", "Français"],
-  ["it", "Italiano (strumenti dei worker)"],
 ];
-// Only the worker-tool settings have Italian copy; the rest of the dashboard stays in English.
-const WORKER_TOOLS_IT = {
-  ...workerProfileDictionary("it"),
-  "workerTools.switch": "Limita gli strumenti dei worker",
-  "workerTools.help": "I worker creati da ClaudeRipple ricevono solo gli strumenti per leggere e modificare file, eseguire comandi, cercare e usare le skill. Gli strumenti MCP e dei plugin non vengono inviati.",
-};
 
 /** A BCP 47 tag ("zh-Hans-CN", "pt-PT", "fr-CA", "ko") as one of ours, or null. Every Chinese locale gets the
  * Simplified text, every Portuguese one the Brazilian text, and every French one (fr-FR, fr-CA, fr-BE, …)
@@ -4524,16 +4516,16 @@ function detectLang() {
   return langOf(navigator.language) || "en";
 }
 const CURRENT_LANG = detectLang();
-const CURRENT_DICTIONARY = CURRENT_LANG === "it" ? WORKER_TOOLS_IT : I18N[CURRENT_LANG];
 function t(key, vars) {
-  const dictionary = CURRENT_DICTIONARY;
+  const dictionary = I18N[CURRENT_LANG] || I18N.en;
   let text = dictionary[key] !== undefined ? dictionary[key] : (I18N.en[key] !== undefined ? I18N.en[key] : key);
   for (const [name, value] of Object.entries(vars || {})) text = text.split(`{${name}}`).join(String(value));
   return text;
 }
 /** Whether the current language itself has this key: t() falls back to English, so it cannot answer that. */
 function hasI18nKey(key) {
-  return CURRENT_DICTIONARY[key] !== undefined;
+  const dictionary = I18N[CURRENT_LANG] || I18N.en;
+  return dictionary[key] !== undefined;
 }
 function applyStaticI18n() {
   for (const node of document.querySelectorAll("[data-i18n]")) node.textContent = t(node.getAttribute("data-i18n"));
