@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { bundlePath, launcherPath, launcherScript } from "../src/bundle.ts";
+import { ownersPath } from "../src/owners.ts";
+import { rippleSwitch } from "../src/ripple-switch.ts";
+import type { SwitchOps } from "../src/ripple-switch.ts";
+
+function fixture(t: TestContext) {
+  const user = fs.mkdtempSync(path.join(os.tmpdir(), "ripple-switch-test-"));
+  t.after(() => fs.rmSync(user, { recursive: true, force: true }));
+  const home = path.join(user, ".clauderipple");
+  const main = path.join(user, "clauderipple");
+  const dev = path.join(user, "Coding/experiments/clauderipple/clauderipple-worktrees/dev");
+  const node = path.join(user, "node");
+  const paths = path.join(home, "paths.json");
+  const settings = path.join(user, ".claude/settings.json");
+  const launcher = launcherPath(home);
+  const signature = path.join(bundlePath(home), "Contents/_CodeSignature/CodeResources");
+  const config = path.join(home, "config.json");
+  const router = (repo: string) => path.join(repo, "packages/router/src/index.ts");
+  const mod = (repo: string) => path.join(repo, "packages/mod");
+  const cmd = (repo: string) => `${node} ${router(repo)}`;
+  const put = (file: string, value: string) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, value);
+  };
+  const get = (file: string) => fs.readFileSync(file, "utf8");
+  for (const repo of [main, dev]) {
+    for (const rel of ["package.json", "package-lock.json", "packages/router/src/index.ts", "packages/cli/src/index.ts", "packages/cli/src/hooks/agent-title.ts", "packages/mod/.claude-plugin/plugin.json"]) put(path.join(repo, rel), "{}");
+  }
+  put(node, "");
+  fs.chmodSync(node, 0o700);
+  put(config, '{"listen":{"port":18103,"openaiPort":18109},"admin":{"port":18107}}');
+  put(paths, JSON.stringify({ repo: main, router: router(main), cli: path.join(main, "packages/cli/src/index.ts"), hookScript: path.join(main, "packages/cli/src/hooks/agent-title.ts"), node, install: { kind: "checkout" }, env: { KEEP: "yes" }, extra: [1, 2] }));
+  put(settings, JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: ["/first", mod(main), "/last"].join(path.delimiter), KEEP: "yes" }, hooks: { Keep: ["untouched"] } }));
+  put(ownersPath(settings), JSON.stringify({ version: 1, homes: { [fs.realpathSync(home)]: { mods: [mod(main)] }, "/other": { mods: ["/first"] } } }));
+  put(launcher, launcherScript({ home, node, script: router(main) }));
+  fs.chmodSync(launcher, 0o751);
+  put(signature, "original signature");
+  const tracked = [paths, settings, ownersPath(settings), launcher, signature, config];
+  const bytes = () => tracked.map(get);
+  const state = { running: { pid: 100, command: cmd(main) } as { pid: number; command: string } | null, restarts: 0, checks: 0, busy: 0, deps: true, fail: "" };
+  const lines: string[] = [];
+  const ops: SwitchOps = {
+    process: () => state.running,
+    registered: seen => seen === home,
+    deps: () => state.deps,
+    ownedPorts: (_pid, ports) => {
+      assert.deepEqual(ports, { proxy: 18103, admin: 18107, ingress: 18109 });
+      return true;
+    },
+    ready: () => state.fail !== "ports" || state.restarts > 1,
+    activity: () => { state.checks++; return state.busy; },
+    restart(seen, commands) {
+      assert.equal(seen, home);
+      assert.deepEqual(new Set(commands), new Set([cmd(main), cmd(dev)]));
+      state.restarts++;
+      if (state.restarts === 1 && state.fail === "start") {
+        state.running = null;
+        return false;
+      }
+      const repo = state.restarts === 1 && state.fail === "wrong checkout" ? main : JSON.parse(get(paths)).repo;
+      state.running = { pid: 100 + state.restarts, command: cmd(repo) };
+      return true;
+    },
+    sign() { put(signature, "new signature"); },
+    verifySignature() { assert.ok(get(signature)); },
+    sleep() {},
+    print: line => lines.push(line),
+  };
+  const run = (mode: "main" | "dev" | "status", force = false) => rippleSwitch(mode, force, user, ops);
+  return { run, state, lines, main, dev, mod, launcher, settings, paths, get, bytes, cmd, tracked };
+}
+
+test("switches main → dev → main, preserving unrelated registration and settings", t => {
+  const f = fixture(t);
+  for (const [mode, repo] of [["dev", f.dev], ["main", f.main]] as const) {
+    f.run(mode);
+    assert.equal(f.state.running?.command, f.cmd(repo));
+    assert.equal(f.get(f.launcher).includes("CLAUDERIPPLE_DEV_BUILD=1"), mode === "dev");
+    assert.equal(fs.statSync(f.launcher).mode & 0o777, 0o751);
+    const paths = JSON.parse(f.get(f.paths));
+    assert.equal(paths.repo, repo);
+    for (const k of ["router", "cli", "hookScript"]) assert.ok(paths[k].startsWith(repo + "/packages/"));
+    assert.deepEqual(paths.extra, [1, 2]);
+    assert.deepEqual(paths.env, { KEEP: "yes" });
+    assert.deepEqual(JSON.parse(f.get(f.settings)), {
+      env: { CLAUDE_CODE_PLUGIN_DIRS: ["/first", f.mod(repo), "/last"].join(path.delimiter), KEEP: "yes" },
+      hooks: { Keep: ["untouched"] },
+    });
+  }
+  assert.equal(f.state.restarts, 2);
+});
+
+test("busy abort retries without changing files; --force skips activity only", t => {
+  const f = fixture(t);
+  const before = f.bytes();
+  f.state.busy = 1;
+  assert.throws(() => f.run("dev"), /still busy/);
+  assert.equal(f.state.checks, 3);
+  assert.equal(f.state.restarts, 0);
+  assert.deepEqual(f.bytes(), before);
+  f.run("dev", true);
+  assert.equal(f.state.checks, 3);
+  assert.equal(f.state.restarts, 1);
+});
+
+for (const failure of ["start", "wrong checkout", "ports"]) {
+  test(`${failure} failure restores original bytes and verifies the previous router`, t => {
+    const f = fixture(t);
+    f.state.fail = failure;
+    const before = f.bytes();
+    assert.throws(() => f.run("dev"), /ROLLBACK VERIFIED: restored files and restarted main/);
+    assert.deepEqual(f.bytes(), before);
+    assert.deepEqual(f.state.running, { pid: 102, command: f.cmd(f.main) });
+  });
+}
+
+test("status reads the actual process, flags mod mismatch, and writes nothing", t => {
+  const f = fixture(t);
+  const before = f.bytes();
+  f.run("status");
+  assert.match(f.lines.join("\n"), /Running: main .*Service\/mod: agree\./s);
+  f.lines.length = 0;
+  f.state.running = { pid: 101, command: f.cmd(f.dev) };
+  f.run("status");
+  assert.match(f.lines.join("\n"), /Running: dev .*Registered mod: main .*MISMATCH/s);
+  assert.equal(f.state.restarts, 0);
+  assert.equal(f.state.checks, 0);
+  assert.deepEqual(f.bytes(), before);
+});
+
+test("missing dependencies give the exact fix before touching the install", t => {
+  const f = fixture(t);
+  const before = f.bytes();
+  f.state.deps = false;
+  assert.throws(() => f.run("dev"), { message: `Cannot verify target dependencies. With Node 24+ and npm on PATH, run: cd '${f.dev}' && npm ci` });
+  assert.deepEqual(f.bytes(), before);
+  assert.equal(f.state.restarts, 0);
+});
