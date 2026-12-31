@@ -21,7 +21,7 @@ import { QUICK_PROMPT, wrapForNewChat } from './handoff'
 import { APPROVAL_BODY_CAP, APPROVAL_FRESH_MARGIN_MS, APPROVAL_FRESH_MS, askId, decisionOf, heldReply, needsInput, usableAnswer } from './approval'
 import type { HeldReply, HostAnswer } from './approval'
 import { steersTurn, stopsTurn } from './inbox'
-import { DONE_CALL, DONE_TOOL, PROMPT as PERSISTENT_PROMPT, fresh as freshRun, onStop } from './persistent'
+import { DONE_CALL, DONE_TOOL, finish, PROMPT as PERSISTENT_PROMPT, fresh as freshRun, onStop } from './persistent'
 import { DETACH_TOOL, START_MODES, START_TOOL, childSettings, imagesMayRide, launchOutcome, phoneLaunch, sameModel, startInput } from './desktop-create'
 import { ActivityRecorder, observed, producerId } from './desktop-activity'
 import { boundaryCount } from './compact-history'
@@ -3960,8 +3960,8 @@ export const register: Register = on => {
     try {
       await $.tool.register({
         name: DONE_TOOL,
-        description: 'Persistent mode: call once when nothing useful is left to do, or only the person can decide, then give your final answer.',
-        inputSchema: { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'] },
+        description: finish,
+        inputSchema: { type: 'object', properties: { reason: { type: 'string', enum: ['complete', 'blocked', 'waiting'] }, waitId: { type: 'string' }, summary: { type: 'string', minLength: 1 } }, required: ['reason', 'summary'] },
         isDeferred: false,
         isReadOnly: true,
         isConcurrencySafe: true,
@@ -3974,9 +3974,14 @@ export const register: Register = on => {
     const isOn = !e.agentId && await read($, persistent) !== null
     return e.for === 'list' ? { isOffered: isOn, breakPromptCache: true } : { isOffered: isOn }
   })
-  on('tool.call', { tool: DONE_CALL }, async ($) => {
-    await update($, persistent, run => run && { ...run, done: true })
-    return { result: 'ok', content: [{ type: 'text', text: 'Recorded. Give your final answer now.' }] } as ToolCallResult
+  on('tool.call', { tool: DONE_CALL }, async ($, e) => {
+    const { reason, summary, waitId } = e as ToolCallInput & { reason?: unknown, summary?: unknown, waitId?: unknown }
+    if (e.agentId || (reason !== 'complete' && reason !== 'blocked' && reason !== 'waiting') || typeof summary !== 'string' || !summary.trim()) return { deny: finish }
+    const waiting = reason === 'waiting'
+    const id = waiting && typeof waitId === 'string' ? waitId.trim() : undefined
+    if (waiting && !id) return { deny: finish }
+    await update($, persistent, run => run && { ...run, done: !waiting, waitId: id })
+    return { result: 'ok', content: [{ type: 'text', text: waiting ? 'End this turn and resume on wake-up.' : 'Recorded. Give your final answer now.' }] } as ToolCallResult
   })
   on('prompt.compose', async ($, e, next) => {
     const result = await next(e)
@@ -4114,8 +4119,11 @@ export const register: Register = on => {
     const result = await next(e)
     const run = await read($, persistent)
     if (!run || result.block !== undefined || result.preventContinuation) return result
-    // shortcut: any background task counts as waiting, a dev server left running too; tell them apart if that lets turns end early.
-    const stop = onStop(run, await $.clock.now(), !!(e.background_tasks?.length || e.session_crons?.length), persistentWorked)
+    // ScheduleWakeup returns a timestamp rather than a cron ID.
+    const waiting = run.waitId === 'ScheduleWakeup'
+      ? e.session_crons?.some(job => !job.recurring)
+      : e.background_tasks?.some(task => task.id === run.waitId) || e.session_crons?.some(job => job.id === run.waitId)
+    const stop = onStop(run, await $.clock.now(), !!waiting, persistentWorked)
     await update($, persistent, current => current?.startedAt === run.startedAt ? stop.run : current)
     if (stop.block === undefined) return result
     persistentWorked = false

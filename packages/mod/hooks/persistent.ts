@@ -7,26 +7,26 @@ export const DONE_CALL = 'mcp__ripple__persistent_done' as const
 export const MAX_ROUNDS = 25
 export const MAX_MS = 2 * 60 * 60 * 1000
 
+const autonomy = `Run already permitted local tests, builds and checks without asking. Fix in-scope failures and verify again. Use safe reversible defaults. Finish independent work before asking for a decision only the person can make. Never bypass approvals or expand scope.`
+export const finish = `Call ${DONE_CALL} with a summary and reason: complete (report verification or why it was not possible), blocked (name the necessary decision or permission), or waiting (set waitId to the pending task or cron ID; use ScheduleWakeup for an ID-less scheduled wake-up).`
+
 export const PROMPT = `# Persistent mode
 
-The person turned on persistent mode: they want you to work harder and longer on their request, without being asked to continue.
-
-- A first working result is a starting point. Before ending, ask what you would do if they replied "keep going", and do that: verify the outcome, look for weaknesses, finish follow-ups.
-- Difficulty or partial progress is no reason to stop. Try another approach within the scope of the request.
-- Stay within what they asked and what you are allowed to do. Persistent mode grants no new permission: ask before anything destructive, external or costly, as usual.
-- To wait for something outside (a build, a review, a time), use a background task, Monitor or ScheduleWakeup and end the turn; you are woken. Never spin in a loop of sleeps.
-- When nothing useful is left within scope, or you need the person to decide something, call ${DONE_CALL} with a one-line summary, then give your final answer. Until you call it you are sent back to work.`
+Work through the request to completion without asking whether to continue. ${autonomy}
+- Before stopping, check the result against the request. If progress stalls, try another approach. Do not offer routine next steps as questions or buttons; do them.
+- Respect the person's instructions. Ask before unauthorized destructive, external or costly actions. Persistent mode grants no new permission.
+- ${finish} For waiting, first arrange a background task, Monitor or scheduled wake-up. End the turn without polling. Unrelated running tasks do not count.`
 
 export const fresh = (now: number): PersistentRun => ({ startedAt: now, rounds: 0, done: false })
 
 /** What a Stop gets: the run to keep, and the text that sends the model back (absent: let it stop). */
 export function onStop(run: PersistentRun, now: number, isWaiting: boolean, hasWorked: boolean): { run: PersistentRun, block?: string } {
-  // Waiting on background work or a wake-up: it is woken by itself, holding the turn open would only spin.
-  // A round that used no tool found nothing left to do: asking again only spends the limit.
   if (run.done) return { run: { ...run, lastStop: 'done', endedAt: run.endedAt ?? now } }
-  if (isWaiting) return { run: { ...run, lastStop: 'waiting' } }
-  const reason = run.rounds >= MAX_ROUNDS ? 'roundLimit' : now - run.startedAt >= MAX_MS ? 'timeLimit' : run.rounds > 0 && !hasWorked ? 'idle' : null
+  // Consume the wait once: a server left running must not stop the next turn.
+  if (run.waitId && isWaiting) return { run: { ...run, waitId: undefined, idleRetry: false, lastStop: 'waiting' } }
+  const idle = run.rounds > 0 && !hasWorked
+  const reason = run.rounds >= MAX_ROUNDS ? 'roundLimit' : now - run.startedAt >= MAX_MS ? 'timeLimit' : idle && run.idleRetry ? 'idle' : null
   if (reason) return { run: { ...run, lastStop: reason, endedAt: now } }
   const rounds = run.rounds + 1
-  return { run: { ...run, rounds, lastStop: 'blocked' }, block: `Persistent mode (round ${rounds} of ${MAX_ROUNDS}): keep going. Take the most promising next step and verify it. If nothing useful is left, or only the person can decide, call ${DONE_CALL} and answer.` }
+  return { run: { ...run, rounds, waitId: undefined, idleRetry: idle, lastStop: 'blocked' }, block: `Persistent mode (round ${rounds} of ${MAX_ROUNDS}): keep going. ${autonomy} ${finish}` }
 }
