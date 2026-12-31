@@ -1735,6 +1735,24 @@ tight, and nothing at 100 or more.
     `/api/status.credentials[name]` reports each entry's flags and selection, including a declared
     single key. POST `/api/credentials/clear-cooldown` with `{provider, id}` clears one key's runtime
     health. Cooldown clearing also works while an entry is paused, without resuming it.
+  - **Account policy (2026-12-27, `account-policy.ts`).** Optional `accountPolicy` on a `chatgpt`
+    provider or an `anthropic` one with `auth: "claude-code"` (inactive while `accountPool` is off): `autoSwitch` (default true), `priority`
+    (`order` | `most-remaining` | `reset-soonest`) and `reserve` (percent *remaining*, 0..90,
+    `fiveHour`/`weekly` and the `newChat…` pair). Absent, nothing changes. `CredentialPool.pick`
+    applies it through one per-provider hook (`usePolicy`, fed by `Proxy.accountRules` from the live
+    config), so no call site decides for itself. Windows are read by length (300 min; 7 days and up),
+    never by slot; a passed reset is a full window; an unread account is never low and ranks last.
+    The reserve is soft: a held conversation leaves a low account only for a usable one that is not
+    low (one log line), a new chat tries the higher new-chat limit, then the normal one, then anyone.
+    It never uses the pool's holds, which stay the ChatGPT `usageCap`'s. A healthy conversation does
+    not move because the ranking did (a preference change still re-picks, by new-chat limits).
+    `autoSwitch: false` allows one account, the preferred else the first signed-in unpaused one of the
+    whole roster (a lapsed token counts and is refreshed; it is never replaced by the second), so a
+    resting one makes the provider unusable and configured fallbacks apply; `eligible()` is the list
+    to use wherever code would otherwise take "any account", `canServe()` the policy-free health of
+    one, which a worker's account pin uses. Readings are the cached ones; a policy that needs them
+    refreshes in the background (Claude: `ClaudeUsage`'s own interval and backoff; ChatGPT: at most
+    every 5 minutes per provider), never on the turn. Google and API-key pools have no policy.
   - Four things an independent review found, each of which had made it past the unit tests because
     each lived in the wiring rather than the state machine: the pool never heard about the ChatGPT
     or openai-compatible adapters, so those providers looked healthy forever and a slot pointing at
@@ -1987,7 +2005,9 @@ tight, and nothing at 100 or more.
   warning like any other generated-name clash. `storedAccountsFor`
   (`pinned-accounts.ts`) is the one place that maps a provider kind to its store;
   the CLI/Desktop login and the borrowed Codex login are in none of them, so they
-  never get pinned workers. Accounts waiting for a sign-in and **paused**
+  never get pinned workers. `cli.accountAgents: false` generates none for any
+  provider (the sync removes the owned ones; plain workers, rotation and hand-sent
+  pinned model ids are unchanged; absent means true). Accounts waiting for a sign-in and **paused**
   accounts get none either (`pinnableAccountsFor`, which the agent files, the
   dashboard/mod agent options and `storedAccountsSignature` all use): a paused
   account never serves a pinned turn, so its worker would be listed and picked

@@ -77,6 +77,8 @@ import type { ObservedClaudeCodeAuth } from "./providers/anthropic-observed.ts";
 import { nativeAnthropicHeaders, type ClaudeCodeCredentialReaders } from "./providers/anthropic.ts";
 import { ClaudeAccountAuthPool } from "./providers/anthropic-account-pool.ts";
 import { ClaudeModelCatalog } from "./providers/anthropic-models.ts";
+import { needsQuota, quotaFrom, type ProviderPolicy } from "./account-policy.ts";
+import { readClaudeOAuthAccounts } from "./providers/anthropic-accounts.ts";
 import { ClaudeUsage, claudeLimitResetMs, claudeModelFamily } from "./providers/anthropic-usage.ts";
 import { ClaudeCurrentIdentity, LoginEmailWatch, PendingRowWrites } from "./providers/anthropic-identity.ts";
 import { dropForeignThinking, ThinkingOrigins } from "./thinking.ts";
@@ -952,8 +954,62 @@ export class Proxy {
     }
   }
 
+  /** When each provider's account readings were last refreshed for its policy. */
+  private readonly policyRefreshed = new Map<string, number>();
+
+  /**
+   * The pool's view of a provider's `accountPolicy`, read from the live config on every ask. Asking
+   * also refreshes readings in the background when the policy needs them; a turn never waits.
+   */
+  private accountRules(name: string): ProviderPolicy | undefined {
+    const provider = this.deps.config().providers[name];
+    const claude = provider?.type === "anthropic" && provider.accountPool === true;
+    if (!provider || !(claude || provider.type === "chatgpt") || !("accountPolicy" in provider) || !provider.accountPolicy) return undefined;
+    const policy = provider.accountPolicy;
+    const log = (line: string): void => this.deps.log.info(`${name}: ${line}`);
+    if (provider.type === "chatgpt") {
+      const adapter = this.chatgpt(name, provider);
+      // shortcut: one refresh per provider per 5 min, so providers sharing accounts ask once each; key by account if that draws 429s.
+      if (needsQuota(policy) && Date.now() - (this.policyRefreshed.get(name) ?? 0) >= 5 * 60_000) {
+        this.policyRefreshed.set(name, Date.now());
+        void adapter.fetchRateLimits().catch(() => undefined);
+      }
+      return {
+        policy, log,
+        roster: () => adapter.roster(),
+        quota: (ownerId) => {
+          const reading = adapter.reading(ownerId);
+          return reading && quotaFrom(reading.snapshot, reading.at, Date.now());
+        },
+      };
+    }
+    // ClaudeUsage keeps its own interval and 429 backoff.
+    if (needsQuota(policy)) void this.claudeUsage.snapshot().catch(() => undefined);
+    return {
+      policy, log,
+      roster: () => this.claudeRoster(),
+      quota: (_ownerId, credential) => {
+        const reading = this.claudeUsage.reading(credential as Credential);
+        return reading && quotaFrom(reading, typeof reading.at === "number" ? reading.at : Date.now(), Date.now());
+      },
+    };
+  }
+
+  /** Signed-in Claude accounts in the pool's order, a lapsed stored token included (and refreshed behind). */
+  private claudeRoster(): { ownerId: string; preferred?: boolean | undefined }[] {
+    const current = this.claudeAccounts.peekCredentials().find((c) => c.ownerId === "current");
+    const token = current?.headers.authorization?.replace(/^Bearer\s+/i, "");
+    const stored = readClaudeOAuthAccounts(this.deps.home).filter((a) => !a.paused && !a.needsReauth && a.token !== token);
+    if (stored.some((a) => Date.now() >= a.expiresAt)) void this.claudeAccounts.refreshIfNeeded().catch(() => undefined);
+    return [
+      ...(current ? [{ ownerId: "current", preferred: current.preferred }] : []),
+      ...stored.map((a) => ({ ownerId: a.id, preferred: a.preferred })),
+    ];
+  }
+
   constructor(deps: ProxyDeps) {
     this.deps = deps;
+    this.pool.usePolicy((name) => this.accountRules(name));
     // Kept in the router home: a restart loses neither a running worker nor a report agy has not had.
     this.workerBridge = new WorkerBridge({ file: workersFile(deps.home) });
     // Documents staged for agy by sessions no request has used for a week go now.
@@ -2400,7 +2456,12 @@ export class Proxy {
               tag = `CLAUDE ${route.tag} account=api-key`;
               break;
             }
-            const credentials = await this.claudeAccounts.credentials();
+            let credentials = await this.claudeAccounts.credentials();
+            // `autoSwitch: false` with its one account's token lapsed: wait for the refresh.
+            if (credentials.length > 0 && this.pool.eligible(route.provider, credentials).length === 0) {
+              await this.claudeAccounts.refreshIfNeeded();
+              credentials = this.claudeAccounts.peekCredentials();
+            }
             // With no account of the pool usable, the app's own sign-in still is: the turn goes out on
             // it, as it did before the provider was added. A pool whose only stored account lost its
             // grant refused every main-chat turn with this 401 until the provider was deleted, the
@@ -2444,7 +2505,14 @@ export class Proxy {
               chosen = this.pool.pick(route.provider, credentials, affinity, poolScope);
               if (route.accountPin) log.info(`account-pin fallback ${route.accountPin} → ${chosen?.ownerId?.slice(0, 8) ?? "configured-order"}`);
             }
-            const using = chosen ?? credentials[0]!;
+            // Nothing ready: the request still goes out, on an account the policy allows.
+            const using = chosen ?? this.pool.eligible(route.provider, credentials)[0];
+            if (!using) {
+              const out = JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "ClaudeRipple: the selected Claude account is not available, and automatic switching is off" } });
+              res.writeHead(503, { "content-type": "application/json", "content-length": String(Buffer.byteLength(out)) }).end(out);
+              finish("503", out.length, "selected account unavailable, auto-switch off", true, { ...(!searchAttempted ? { upstreamCalled: false as const } : {}), refusal: "no-account" });
+              return;
+            }
             chosen = using;
             credentialCandidates = credentials;
             recordCredential(route.provider, using, credentials, false, pinnedUsable);

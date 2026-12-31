@@ -1937,13 +1937,16 @@ test('the limits row drops inline forecasts before window labels and keeps both 
     { ...command, kind: 'five_hour', percent: 2 },
     { ...command, kind: 'seven_day', percent: 81, exhaustsAt: NOW + 2 * 3_600_000 },
     { ...command, kind: 'window', windowMinutes: 43200, percent: 91, exhaustsAt: NOW + 2 * 86_400_000 },
-    { ...gpt, kind: 'five_hour', percent: 20 },
+    { ...gpt, kind: 'five_hour', percent: 20, resetsAt: new Date(NOW + 40 * 60_000).toISOString() },
     { ...gpt, kind: 'seven_day', percent: 3 },
   ]
   const actions = { ...BAND_ACTIONS, toggleLimits: () => undefined }
   const view: DashboardView = { ...DASH, extras: ['limits'], limits }
   const widths = [50, 86, 100]
   for (const columns of widths) drawPane(on, 'command-' + columns, el => renderBand(el, frameOf('desktop', columns), view, actions))
+  drawPane(on, 'command-only-tip', el => renderBand(el, frameOf('desktop', 100), { ...view, bandLimits: [{ provider: 'chatgpt', show: 'off' }] }, actions))
+  const bothPace = limits.map(item => item.provider === 'chatgpt' && item.kind === 'five_hour' ? { ...item, resetsAt: undefined, exhaustsAt: NOW + 57 * 60_000 } : item)
+  drawPane(on, 'both-pace-tip', el => renderBand(el, frameOf('desktop', 72), { ...view, limits: bothPace }, actions))
   for (const columns of widths) {
     const ui = await mount($, 'command-' + columns, 'desktop', columns)
     const texts = (await ui.findAll({ type: 'Text' })).map(x => String(x.text))
@@ -1951,8 +1954,18 @@ test('the limits row drops inline forecasts before window labels and keeps both 
     expect(texts.filter(text => /^(?:5-hour|Weekly|30d)$/.test(text)), String(columns)).toEqual(columns === 50 ? [] : ['5-hour', 'Weekly', '30d', '5-hour', 'Weekly'])
     expect(texts.filter(text => /^~/.test(text)), String(columns)).toEqual(columns === 100 ? ['~2h', '~2d'] : [])
     if (columns === 86) for (const percent of [2, 81, 91, 20, 3]) expect(texts.includes(percent + '%')).toBe(true)
+    const tip = tipsOf(await ui.drawn()).find(t => t.scope === 'ripple-tip-limits-open')?.text
+    expect(tip).toBe('Limits · Command Weekly ~2h · GPT 5-hour (in 40m)')
     await ui.unmount()
   }
+  const both = await mount($, 'both-pace-tip', 'desktop', 72)
+  expect(tipsOf(await both.drawn()).find(t => t.scope === 'ripple-tip-limits-open')?.text).toBe('Limits · Command Weekly ~2h · GPT 5-hour ~57m')
+  await both.unmount()
+  const only = await mount($, 'command-only-tip', 'desktop', 100)
+  const tip = tipsOf(await only.drawn()).find(t => t.scope === 'ripple-tip-limits-open')?.text
+  expect(tip).toContain('Command:')
+  expect(tip).not.toContain('GPT')
+  await only.unmount()
 })
 
 test('the row\'s facts are as wide as they were measured, forecast included, so narrowing keeps counting right', async ($, on) => {
