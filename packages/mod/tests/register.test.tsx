@@ -7011,6 +7011,30 @@ test('SDK queue retries a missed lock and stops watching on Stop, conversation s
   expect(signals).toHaveLength(3)
 })
 
+test('persistent closes the desktop turn once and reserves questions for blockers', async ($, on) => {
+  boundaries(on)
+  on('ui.invalidate', () => ({ value: undefined }))
+  on('classic.Stop', () => ({}))
+  const wrapTool = 'mcp__ccd_turn__wrap_up'
+  on('tool.call', { tool: wrapTool }, () => ({ result: 'shown' }))
+  http(on)
+  await start($)
+  const wrap = (ask?: string) => $.tool.call({ tool: wrapTool, recap: 'Checked the logs.', ask } as never)
+  const done = (reason: string) => $.tool.call({ tool: 'mcp__ripple__persistent_done', reason, summary: 'Audit complete or decision needed.' } as never)
+  expect((await wrap('Continue?')).result).toBe('shown')
+  await $.command.run({ command: 'ripple', args: 'persistent' } as never)
+  expect((await wrap('Run the local checks?')).deny).toContain('persistent_done')
+  expect((await wrap()).deny).toContain('persistent_done')
+  await done('complete')
+  expect((await wrap('Run the local checks?')).deny).toBeDefined()
+  expect((await wrap()).result).toBe('shown')
+  expect((await $.classic.Stop({ stop_hook_active: false } as never)).block).toBeUndefined()
+  await submit($, 'Now deploy it', 'turn-2')
+  expect((await wrap()).deny).toBeDefined()
+  await done('blocked')
+  expect((await wrap('Which environment?')).result).toBe('shown')
+})
+
 test('persistent mode holds the turn open until done, waiting or its ceiling, and only while on', async ($, on) => {
   boundaries(on)
   on('ui.invalidate', () => ({ value: undefined }))

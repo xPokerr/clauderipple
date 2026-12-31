@@ -3980,8 +3980,16 @@ export const register: Register = on => {
     const waiting = reason === 'waiting'
     const id = waiting && typeof waitId === 'string' ? waitId.trim() : undefined
     if (waiting && !id) return { deny: finish }
-    await update($, persistent, run => run && { ...run, done: !waiting, waitId: id })
-    return { result: 'ok', content: [{ type: 'text', text: waiting ? 'End this turn and resume on wake-up.' : 'Recorded. Give your final answer now.' }] } as ToolCallResult
+    await update($, persistent, run => run && { ...run, done: !waiting, needsUser: reason === 'blocked', waitId: id })
+    return { result: 'ok', content: [{ type: 'text', text: waiting ? 'End this turn and resume on wake-up.' : 'Recorded. Use the desktop wrap-up if required, then give one final answer.' }] } as ToolCallResult
+  })
+  on('tool.call', { tool: 'mcp__ccd_turn__wrap_up' }, async ($, e, next) => {
+    const run = !e.agentId && await read($, persistent)
+    if (!run) return next(e)
+    const { ask, actions } = e as ToolCallInput & { ask?: string; actions?: unknown[] }
+    if ((ask || actions?.length) && !run.needsUser) return { deny: `Do not ask for routine follow-up. ${finish}` }
+    if (!run.done && !run.waitId) return { deny: finish }
+    return next(e)
   })
   on('prompt.compose', async ($, e, next) => {
     const result = await next(e)

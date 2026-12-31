@@ -569,6 +569,7 @@ export type PersistentRun = {
   startedAt: number
   rounds: number
   done: boolean
+  needsUser?: boolean
   waitId?: string
   idleRetry?: boolean
   lastStop?: 'blocked' | 'waiting' | 'done' | 'idle' | 'roundLimit' | 'timeLimit'
