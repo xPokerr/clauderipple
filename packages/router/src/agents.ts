@@ -22,6 +22,7 @@ import { pinnableAccountsFor, storedAccountsSignature, type PinnedAccount } from
 import { bareOwners, isTargetProvider, namedOnly } from "./targets.ts";
 import { isJudgeOnlyModel, isOrchestratorModel } from "./model-policy.ts";
 import { readModRoutingSettings } from "./mod-settings.ts";
+import { supportsWorkerToolProfile } from "./worker-tools.ts";
 import { GROK_EFFORT_LEVELS } from "./providers/grok/catalog.ts";
 import { AGY_EFFORT_LEVELS } from "./providers/antigravity-cli/models.ts";
 import { shortName } from "../../cli/src/hooks/agent-title.ts";
@@ -497,7 +498,7 @@ function isGenerated(text: string): boolean {
   return false;
 }
 
-function fileContent(name: string, modelId: string, title: string, provider: string, suffix: string, limitTools: boolean, imagePort: number | null, pinned?: { account: string; pin: string; model: string }): string {
+function fileContent(name: string, modelId: string, title: string, provider: string, suffix: string, limitTools: boolean, imagePort: number | null, profileHint: string, pinned?: { account: string; pin: string; model: string }): string {
   const description =
     pinned
       // "via <provider>." stays the first sentence: the mod reads the provider from it (workers.ts
@@ -507,7 +508,7 @@ function fileContent(name: string, modelId: string, title: string, provider: str
       : `${modelId} via ${provider}. ${usage(name, title, suffix)}`;
   const tools = limitTools ? `tools: ${TOOLS.join(", ")}\n` : "";
   const body = imagePort === null ? BODY : `${BODY}\n${imageLine(imagePort)}`;
-  return `---\n${GENERATED_MARK}\nname: ${name}\ndescription: ${description}\nmodel: ${modelId}${suffix}\n${tools}---\n${body}\n`;
+  return `---\n${GENERATED_MARK}\nname: ${name}\ndescription: ${description}${profileHint}\nmodel: ${modelId}${suffix}\n${tools}---\n${body}\n`;
 }
 
 type Manifest = { agents: string[] };
@@ -729,8 +730,12 @@ function syncAgentFilesLocked(cfg: Config, dir: string, log: AgentLog | undefine
       continue;
     }
     const pinned = t.account ? pinnedModel(t.modelId) : null;
+    const provider = cfg.providers[t.provider];
+    const model = pinned?.model ?? qualifiedModel(t.modelId, cfg)?.model ?? t.modelId;
+    const profileHint = cfg.cli.workerToolProfile === "auto" && provider && supportsWorkerToolProfile(provider.type, model)
+      ? " For tasks needing only local tools, put [[ripple-tools: local]] after the routing line and any Model reason line, in the computed task for Workflow." : "";
     const content = fileContent(
-      name, t.modelId, t.title, t.provider, t.suffix, cfg.cli.limitWorkerTools === true, imagePort,
+      name, t.modelId, t.title, t.provider, t.suffix, cfg.cli.limitWorkerTools === true, imagePort, profileHint,
       pinned && t.account ? { account: t.account, pin: pinned.accountPin, model: pinned.model } : undefined,
     );
     if (current === content) {

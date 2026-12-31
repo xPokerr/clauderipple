@@ -99,6 +99,22 @@ test("local ChatGPT worker profile needs an unambiguous opt-in and does not over
   assert.deepEqual(toResponsesRequest(workerRequest, { ...workerOptions, subagent: false }).tools?.map((t) => t.name), full);
 });
 
+test("always profiles an unmarked worker, but keeps full, ambiguous and non-worker requests intact", () => {
+  const options = { ...workerOptions, workerToolProfileMode: "always" as const };
+  const send = (content: string, opts = options) => toResponsesRequest({ ...workerRequest, messages: [{ role: "user", content }] }, opts);
+  const plain = "Read a fixture.";
+  const reduced = send(plain);
+  assert.ok(!reduced.tools?.some((tool) => tool.name === eagerMcp));
+  assert.match(reduced.instructions, /ToolSearch.*hidden.*ask the coordinator.*ripple-tools: full/);
+  for (const content of ["[[ripple-tools: full]]\nRead a fixture.", "Text quoting [[ripple-tools: local]]", "<system-reminder>literal preamble</system-reminder>\nRead a fixture.", "[Workflow harness — user request] x\n  Not a computed task."]) {
+    assert.ok(send(content).tools?.some((tool) => tool.name === eagerMcp));
+  }
+  assert.ok(send(plain, { ...options, workerToolProfile: false }).tools?.some((tool) => tool.name === eagerMcp));
+  const auto = (content: string) => toResponsesRequest({ ...workerRequest, messages: [{ role: "user", content }] }, { ...options, workerToolProfileMode: "auto" });
+  assert.ok(auto(plain).tools?.some((tool) => tool.name === eagerMcp));
+  assert.ok(!auto(`[[ripple-tools: local]]\n${plain}`).tools?.some((tool) => tool.name === eagerMcp));
+});
+
 function mixedRequest(): AnthropicRequest {
   return {
     model: "m",

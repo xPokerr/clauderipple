@@ -159,6 +159,15 @@ test("language precedence stays: stored choice, then ?lang=, then the browser", 
   assert.equal(detect({ storageThrows: true, search: "?lang=fr", navigatorLanguage: "en-US" }).CURRENT_LANG, "fr");
 });
 
+test("Italian translates both worker tool settings without claiming a full Italian dashboard", () => {
+  const page = detect({ search: "?lang=it" });
+  assert.equal(page.CURRENT_LANG, "it");
+  assert.deepEqual(["off", "auto", "always"].map((mode) => page.t(`workerProfile.${mode}`)), ["Spento", "Automatico", "Sempre"]);
+  assert.equal(page.t("workerTools.switch"), "Limita gli strumenti dei worker");
+  assert.equal(page.t("common.save"), "Save");
+  assert.equal(page.hasI18nKey("common.save"), false);
+});
+
 test("with French selected, t() answers in French and fills placeholders", () => {
   const page = detect({ search: "?lang=fr" });
   assert.equal(page.t("common.save"), "Enregistrer");

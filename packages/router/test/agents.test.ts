@@ -82,6 +82,24 @@ test("(a3) cli.limitWorkerTools adds a tools line, and turning it off takes the 
   assert.doesNotMatch(fs.readFileSync(file, "utf8"), /\ntools:/, "off again, the file is rewritten without it");
 });
 
+test("only auto adds the marker hint to covered worker descriptions, independently of the tools line", (t) => {
+  const dir = tmp();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const cfg = cfgWith({
+    gpt: { type: "chatgpt", models: [{ id: "gpt-test" }] },
+    cc: { type: "command-code", models: [{ id: "deepseek/deepseek-v4-flash" }, { id: "other-model" }] },
+    ds: p(["deepseek-v4-flash"]),
+  });
+  for (const mode of ["off", "auto", "always"] as const) {
+    syncAgentFiles({ ...cfg, cli: { ...cfg.cli, workerToolProfile: mode, limitWorkerTools: true } }, dir, undefined, { manifestPath: path.join(dir, "m.json") });
+    for (const [file, covered] of [["gpt-test", true], ["deepseek-deepseek-v4-flash", true], ["other-model", false], ["deepseek-v4-flash", false]] as const) {
+      const content = fs.readFileSync(path.join(dir, `${file}.md`), "utf8");
+      assert.equal(/^description: .*\[\[ripple-tools: local\]\]/m.test(content), covered && mode === "auto", `${file}: ${mode}`);
+      assert.match(content, /^tools: Read,/m);
+    }
+  }
+});
+
 test("(b) unchecking a model removes only its file, and updates the manifest", () => {
   const dir = tmp();
   const manifest = path.join(dir, "generated-agents.json");

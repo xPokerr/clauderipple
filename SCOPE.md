@@ -21,24 +21,17 @@ cache), instead of the plugin's single active account for everything.
 2. Use the connected subscription for effort judging and the existing Jev test without new login, keys or secret copies.
 3. Test missing account and failure fallback, existing sources and UI. No live changes.
 
-# GPT worker tool profiles
+# Worker tool profiles
 
 ## Now
-- For a ChatGPT-backed delegation that needs only local tools, put `[[ripple-tools: local]]` on its first nonblank line, or after the routing marker and its optional `Model reason:` line. For Workflow, put it in the computed task, not the relayed user request. Do not opt in for browser, simulator, artifact or other MCP work.
-- An ambiguous or missing worker identifier, a literal preamble, an attachment, or a second profile marker anywhere in the task (even quoted) leaves the normal inherited catalog in place. So does non-automatic `tool_choice`, including `none`: disabling new calls must not change the default catalog or schema context for historical calls.
-- The profile only hides eager MCP schemas on the Codex wire. It keeps local tools, client-deferred declarations, late tool additions and tools already called in history. Permissions and `cli.limitWorkerTools` are unchanged; the profile cannot restore tools excluded by that earlier CLI setting. ToolSearch is not a recovery path for eagerly declared tools hidden by the router.
-- To undo the profile, omit the marker on the next delegation, or continue the same worker with `[[ripple-tools: full]]` on its own first line. No configuration change is needed.
+- On Clients, keep **Limit worker tools** and add a separate **Worker tool profile** setting for ChatGPT and Command Code DeepSeek workers. Persist it as `cli.workerToolProfile`.
+- **Off** (default) accepts only `[[ripple-tools: local]]` opt-ins. **Automatic** adds that instruction to covered generated agent descriptions for tasks that only need local tools. **Always** defaults to light; `[[ripple-tools: full]]` requests the inherited catalog.
+- Keep the full catalog on invalid worker headers, ambiguous tasks or markers, attachments, or non-automatic `tool_choice`. Keep local tools, client-deferred tools, late additions, and tools used in history. Tell workers that ToolSearch cannot recover hidden tools and to ask their coordinator for `full`.
 
 ## Progress
-- The translator regression failed before implementation. The loopback proxy now sends 2 rather than 22 schemas for the synthetic opt-in worker, then appends a late connector schema, restores its original name in streamed `tool_use`, and replays its result. The cache key is unchanged, and opt-out restores the full catalog.
-- When the profile hides no schemas (including an already-deferred catalog), the outgoing payload is unchanged relative to a control with the same prompt and marker, excluding the existing per-request turn ID. This regression failed before the no-op guard.
-- 231 targeted offline tests, including routing and the real loopback ingress, and the root TypeScript check passed. Regressions cover separate and merged Workflow tasks, relayed user text, quoted markers, attachments, and invalid worker headers. These checks used a simulated backend.
-- Sol medium live, 12/12 synthetic requests. Five matched tasks passed in both profiles: full 6,574 input (3,072 cached) + 148 output vs local 3,064 input (0 cached) + 143 output. Total −52.3%; uncached input −12.5%. Separate control: full called the MCP, local requested escalation. No installed code changed.
-
-- Dev badge: the band shows `dev` bottom right only when the router starts from a source checkout with `CLAUDERIPPLE_DEV_BUILD=1`. 79 mod and 9 router tests plus an isolated render passed; the owner approved the look. Not tried on the live install.
-- Also on this branch: a shorter worker title-prefix instruction in `agents.ts` (about 16 input tokens per request) and its offline A/B benchmark, `scripts/ripple-ab-offline.mts`.
-- State: `dev` = `origin/main` 1fd09b3d merged with this work (not pushed, nothing installed). After the merge: typecheck, mod check and the full suite ran; the only failures (proxy-antigravity-agent small/fast slot, retry `allowLongSilences`) also fail on clean `origin/main`. Main's `title-prefix` test was updated for the shorter instruction wording.
-- Live caveats: the tasks were single synthetic tool calls. The final run read quota through the router's normal account endpoint, which can refresh logins in the background; whether it did was not checked. Its report is in a temporary scratchpad and may be cleared.
+- Both provider paths use the shared filter. The revisioned config API, generated descriptions, and dashboard keep the two settings independent. Existing dev badge and title-prefix work is unchanged.
+- Verified offline: 135 targeted/serial tests, the revisioned config regression, typecheck, mod check, and 337 mod tests. The real Client page was checked with fake data: mouse and keyboard selection, independent switch, persistence after reload, and narrow layout.
+- Full suite with a fresh home: 5,680 passed, 18 skipped, 3 failed. The known `allowLongSilences` failure remains; the small/fast slot test passed. Two legacy Desktop direct-mode cases failed in the full run but passed in isolation on both the updated code and the prior `dev` tip. No provider calls, install changes, or restart.
 
 ## Later
-- Verify cache hit rate and end-to-end task quality on representative long sessions before wider rollout. Consider automatic discovery only if the real client and Codex backend can verify recovery of previously eager tools without changing permissions.
+- Verify cache hit rate and task quality on representative long sessions before wider rollout.

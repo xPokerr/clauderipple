@@ -810,19 +810,20 @@ must preserve **Data: Artificial Analysis (artificialanalysis.ai)** attribution.
   2026-09-20 a hand-written agent named `deepseek` had no matching alias; the
   marker `[[ripple: deepseek@high]]` therefore named a model nobody declared, and
   thirty requests went to Anthropic as `PASS` and came back 404 (§5).
-- **Per-delegation ChatGPT tool profile.** Unlike `cli.limitWorkerTools`, which
-  changes inherited tools in the generated agent file, `[[ripple-tools: local]]`
-  filters eager MCP schemas only as `providers/chatgpt/translate.ts` builds the
-  Codex request. It requires a valid worker ID and an unambiguous task-start
-  marker. Missing or ambiguous markers, attachments, and non-automatic
-  `tool_choice` leave the normal catalog in place. Local tools, client-deferred
-  declarations, late additions, and tools already called in history stay. The
-  adapter uses the same profile when retrying without replayed reasoning and
-  does not change the cache key. `[[ripple-tools: full]]` restores the inherited
-  catalog on a continuation, not tools excluded by Claude Code. The generated
-  agent description also uses a shorter title-prefix instruction without changing
-  the expected title. Run `node scripts/ripple-ab-offline.mts` to inspect its
-  synthetic A/B fixture without a provider call.
+- **Per-delegation worker tool profile.** `worker-tools.ts` filters eager MCP
+  schemas on the wire for ChatGPT and for DeepSeek on all Command Code transports
+  (§4f). `cli.workerToolProfile` defaults to `off` (explicit `[[ripple-tools: local]]`
+  only). `auto` keeps that rule and adds marker guidance to covered generated
+  agent descriptions. `always` also accepts an unmarked task.
+  A missing/invalid worker ID, ambiguous task framing or markers, attachments,
+  or non-automatic `tool_choice` keep the normal catalog. Local tools, client-deferred
+  declarations, late additions, and tools already called in history stay. Both
+  adapters tell a worker when ToolSearch cannot find hidden tools, and how to ask
+  the coordinator to continue with `[[ripple-tools: full]]`. ChatGPT applies the
+  same profile on reasoning retry without changing the cache key. The profile does
+  not alter permissions or restore tools removed by `cli.limitWorkerTools` in
+  the generated agent file. The Clients setting uses the revisioned `/api/config`
+  save; config reload updates routing and regenerates covered descriptions.
 - **Anthropic-compatible providers** (DeepSeek, Kimi/Moonshot, GLM, MiniMax and
   others expose `/v1/messages`): host + model rewrite only, no translation. This
   is the whole reason `claude-code-router` works with just `ANTHROPIC_BASE_URL`.

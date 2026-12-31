@@ -565,6 +565,8 @@ export function webSearchNative(cfg: Pick<Config, "webSearch">): boolean {
   return cfg.webSearch === "native";
 }
 
+export type WorkerToolProfileMode = "off" | "auto" | "always";
+
 export type Config = {
   /** Install new versions while idle. Omitted means enabled; hot-reloaded. */
   autoUpdate?: boolean;
@@ -619,6 +621,8 @@ export type Config = {
      * request (agents.ts). Such a worker cannot drive a browser or a simulator. Default false.
      */
     limitWorkerTools?: boolean;
+    /** Router-side profile for ChatGPT and Command Code DeepSeek workers. Default off (explicit opt-in). */
+    workerToolProfile?: WorkerToolProfileMode;
     /**
      * Which model fills each of Claude Code's own slots, written into `~/.claude/settings.json`
      * env. Claude Code decides these before a request exists, so the router cannot reach them by
@@ -770,7 +774,7 @@ export const DEFAULTS: Config = {
   direct: [],
   aliases: {},
   effortClamp: { ultra: "max" },
-  cli: { extraModels: [], agentFiles: true },
+  cli: { extraModels: [], agentFiles: true, workerToolProfile: "off" },
   health: { maxConsecutiveUpstreamFailures: 20 },
   log: { maxBytes: 5 * 1024 * 1024, keep: 3 },
 };
@@ -1186,6 +1190,7 @@ export function validate(c: Config): string[] {
   if (c.cli.agentFiles !== undefined && typeof c.cli.agentFiles !== "boolean") errors.push("cli.agentFiles must be true or false");
   if (c.cli.accountAgents !== undefined && typeof c.cli.accountAgents !== "boolean") errors.push("cli.accountAgents must be true or false");
   if (c.cli.limitWorkerTools !== undefined && typeof c.cli.limitWorkerTools !== "boolean") errors.push("cli.limitWorkerTools must be true or false");
+  if (c.cli.workerToolProfile !== undefined && !["off", "auto", "always"].includes(c.cli.workerToolProfile)) errors.push("cli.workerToolProfile must be off, auto, or always");
   if (c.listen.openaiPort !== undefined && !(c.listen.openaiPort >= 0 && c.listen.openaiPort < 65536)) errors.push("listen.openaiPort out of range");
   if (c.remote !== undefined) {
     const hosts = (c.remote as { hosts?: unknown } | null)?.hosts;

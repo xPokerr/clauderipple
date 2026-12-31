@@ -635,14 +635,22 @@ request from about 33k to 9k tokens. Such a worker has no browser or simulator
 tools. A worker that needs them belongs in an agent file of your own, which is
 never touched.
 
-For a single ChatGPT-backed worker that only needs local tools, start its task
-with `[[ripple-tools: local]]`, after the routing marker and optional `Model reason:`
-line if present. In a Workflow, put it in the computed task, not the relayed user
-request. This hides eagerly declared MCP tools from that worker; ToolSearch cannot
-recover those hidden tools. Leave the marker out when delegating browser,
-simulator, artifact, or other MCP work. To restore the inherited catalog on the
-same worker, start its next task with `[[ripple-tools: full]]`. Neither marker
-changes permissions or restores tools excluded by **Worker tools**.
+**Clients → Claude Code add-ons → Worker tool profile** (`cli.workerToolProfile`)
+works with ChatGPT workers and DeepSeek workers on Command Code (all three
+transports). It is separate from **Limit worker tools** above:
+
+- **Off** (default): only a task marked `[[ripple-tools: local]]` uses the light profile.
+- **Automatic**: generated worker descriptions tell the main agent to add the
+  local marker only when the task needs local tools. An unmarked task still uses all inherited tools.
+- **Always**: eligible workers use the light profile unless the task starts with `[[ripple-tools: full]]`.
+
+Put the marker at the start of the task, after the routing marker and optional
+`Model reason:` line if present. In a Workflow, put it in the computed task, not
+in the relayed user request. Request `full` for work that needs hidden browser,
+simulator, artifact, or other MCP tools. The light profile hides eagerly declared
+MCP tools but retains deferred tools, late additions, and tools used in history.
+ToolSearch cannot recover hidden tools; ask the coordinator to continue with `full`.
+Neither marker changes permissions or restores tools excluded by **Limit worker tools**.
 
 A previous live run covered 12 synthetic single-call requests. Across the five
 matched task pairs, `local` used 52.3% fewer total tokens and 12.5% fewer uncached

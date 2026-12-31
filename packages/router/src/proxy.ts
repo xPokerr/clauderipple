@@ -1977,7 +1977,7 @@ export class Proxy {
             try {
               // The adapter reports each account's outcome to the shared pool itself, so a slot pointing
               // here fails over once every account is out (chooseTarget asks the adapter).
-              const o = await this.chatgpt(route.provider, provider).handle(req, res, path, json as unknown as AnthropicRequest, route.model, effortOf(json), { subagent, imageHint: imageLine(adminPort(cfg)), kind: route.kind, ...(route.accountPin ? { accountPin: route.accountPin } : {}) });
+              const o = await this.chatgpt(route.provider, provider).handle(req, res, path, json as unknown as AnthropicRequest, route.model, effortOf(json), { subagent, imageHint: imageLine(adminPort(cfg)), kind: route.kind, workerToolProfileMode: cfg.cli.workerToolProfile ?? "off", ...(route.accountPin ? { accountPin: route.accountPin } : {}) });
               if (!path.startsWith("/v1/messages/count_tokens")) this.providerHealth.observe(route.provider, o.status, o.exhaustion);
               finish(String(o.status), o.bytes, o.note, o.status >= 400, { ...o, ...(searchAttempted ? { upstreamCalled: undefined } : {}) });
             } catch (e) {
@@ -2374,7 +2374,7 @@ export class Proxy {
             const mode = provider.transport === "cli" ? "cli" : provider.transport === "api" ? "api" : "provider";
             tag = `COMMAND CODE ${route.tag} mode=${mode} effort=${routeEffort ?? "-"}`;
             try {
-              const o = await handleCommandCode(req, res, path, json as unknown as AnthropicRequest, route.model, route.provider, provider, log, route.kind);
+              const o = await handleCommandCode(req, res, path, json as unknown as AnthropicRequest, route.model, route.provider, provider, log, route.kind, cfg.cli.workerToolProfile);
               if (o.status >= 400) {
                 chargeCredential(route.provider, "default", o.upstreamStatus ?? o.status, o.retryAfterMs, o.errorBody);
               } else if (o.status > 0) {

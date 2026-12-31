@@ -375,7 +375,7 @@ input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; }
   overflow-x: auto;
   scrollbar-width: none;
 }
-.segmented button, .logs-tab, .provider-tabs button {
+.segmented button, #tool-profile label span, .logs-tab, .provider-tabs button {
   appearance: none;
   min-height: 26px;
   padding: 3px 16px;
@@ -388,7 +388,13 @@ input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; }
   white-space: nowrap;
   cursor: pointer;
 }
-.segmented button.active, .logs-tab.active, .provider-tabs button.active { background: var(--segment-on); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.04); font-weight: 600; }
+.segmented button.active, #tool-profile input:checked + span, .logs-tab.active, .provider-tabs button.active { background: var(--segment-on); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.04); font-weight: 600; }
+#tool-profile label { position: relative; flex: 1 1 auto; }
+#tool-profile label input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+#tool-profile label span { display: grid; place-items: center; padding-inline: clamp(5px, 2vw, 16px); }
+#tool-profile label:hover input:not(:checked, :disabled) + span { background: var(--fill-hover); }
+#tool-profile input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: -2px; }
+#tool-profile input:disabled + span { opacity: 0.6; }
 
 label.check { display: inline-flex; align-items: flex-start; gap: 9px; color: var(--label); font-size: var(--fs-sub); cursor: pointer; line-height: 1.4; }
 label.check input { margin-top: 2px; }

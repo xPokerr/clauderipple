@@ -156,6 +156,20 @@
         </div>
       </div>
       <p class="group-footer" data-i18n="workerTools.help"></p>
+      <div class="group stacked-group" id="tool-profile">
+        <div class="cell wide">
+          <div class="cell-text"><span class="cell-label" id="tool-profile-title" data-i18n="workerProfile.title">Worker tool profile</span><span class="cell-sub" data-i18n="workerProfile.scope">For ChatGPT and Command Code DeepSeek workers</span></div>
+          <div class="cell-value">
+            <div class="segmented" role="radiogroup" aria-labelledby="tool-profile-title" aria-describedby="tool-profile-description tool-profile-help">
+              <label><input type="radio" name="worker-tool-profile" value="off" checked /><span data-i18n="workerProfile.off">Off</span></label>
+              <label><input type="radio" name="worker-tool-profile" value="auto" /><span data-i18n="workerProfile.auto">Automatic</span></label>
+              <label><input type="radio" name="worker-tool-profile" value="always" /><span data-i18n="workerProfile.always">Always</span></label>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="group-footer" id="tool-profile-description" role="status"></p>
+      <p class="group-footer" id="tool-profile-help" data-i18n="workerProfile.help"></p>
     </section>
 
     <section class="section">

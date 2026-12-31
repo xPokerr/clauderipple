@@ -3,7 +3,8 @@
 
 import crypto from "node:crypto";
 import http from "node:http";
-import type { ChatGptProvider, ProviderModel } from "../../config.ts";
+import type { ChatGptProvider, ProviderModel, WorkerToolProfileMode } from "../../config.ts";
+import { validWorkerToolHeader } from "../../worker-tools.ts";
 import type { Logger } from "../../log.ts";
 import { CredentialPool, pinnedCredential, retryAfterMs, UPSTREAM_AT_CAPACITY } from "../../pool.ts";
 import { CODEX_LOGIN_ID, ChatGptAccountPool, type ChatGptAccountSummary, type ChatGptCredential, type FetchLike } from "./accounts.ts";
@@ -1278,7 +1279,7 @@ export class ChatGptAdapter {
    * `subagent` is the one bit about the caller the tier needs: Claude Code names the agent in the
    * `x-claude-code-agent-id` header, and only a subagent's request carries it.
    */
-  private responsesOptions(carried: { replayed: number; undecodable: number }, model: string, effort: string | undefined, replay: boolean, options: { subagent?: boolean; imageHint?: string; kind?: RequestKind; workerToolProfile: boolean }): TranslateOptions {
+  private responsesOptions(carried: { replayed: number; undecodable: number }, model: string, effort: string | undefined, replay: boolean, options: { subagent?: boolean; imageHint?: string; kind?: RequestKind; workerToolProfile: boolean; workerToolProfileMode?: WorkerToolProfileMode }): TranslateOptions {
     return {
       model,
       effort: effort ?? this.cfg.defaultEffort ?? "high",
@@ -1292,6 +1293,7 @@ export class ChatGptAdapter {
       fast: fastSwitches(this.cfg),
       subagent: options.subagent === true,
       workerToolProfile: options.workerToolProfile,
+      workerToolProfileMode: options.workerToolProfileMode ?? "off",
       carried,
       log: (line) => this.log.info(`chatgpt ${this.name}: ${line} (${model})`),
     };
@@ -1303,7 +1305,7 @@ export class ChatGptAdapter {
    * `options.subagent` says the turn was made inside a subagent, which is what the provider's
    * `fast.subagent` switch is about. `options.imageHint` is how the session makes an image (translate.ts).
    */
-  async handle(req: http.IncomingMessage, res: http.ServerResponse, path: string, json: AnthropicRequest, model: string, effort: string | undefined, options?: { subagent?: boolean; imageHint?: string; kind?: RequestKind; accountPin?: string }): Promise<ChatGptOutcome> {
+  async handle(req: http.IncomingMessage, res: http.ServerResponse, path: string, json: AnthropicRequest, model: string, effort: string | undefined, options?: { subagent?: boolean; imageHint?: string; kind?: RequestKind; accountPin?: string; workerToolProfileMode?: WorkerToolProfileMode }): Promise<ChatGptOutcome> {
     if (path.startsWith("/v1/messages/count_tokens")) {
       const body = JSON.stringify({ input_tokens: estimateTokens(json) });
       res.writeHead(200, { "content-type": "application/json", "content-length": String(body.length) }).end(body);
@@ -1316,7 +1318,7 @@ export class ChatGptAdapter {
     if (serverTools.size > 0) this.log.warn(`chatgpt ${this.name}: dropped server tools for ${model}: ${[...serverTools].join(", ")} (Anthropic runs these; this provider cannot)`);
 
     const agentId = req.headers["x-claude-code-agent-id"];
-    const translationOptions = { ...options, workerToolProfile: typeof agentId === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:@-]*$/.test(agentId) };
+    const translationOptions = { ...options, workerToolProfile: validWorkerToolHeader(agentId) };
     const carried = { replayed: 0, undecodable: 0 };
     let upstreamReq = toResponsesRequest(json, this.responsesOptions(carried, model, effort, true, translationOptions));
     let body = JSON.stringify(upstreamReq);
