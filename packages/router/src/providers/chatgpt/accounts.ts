@@ -162,7 +162,7 @@ function mutate<T>(home: string, change: (accounts: ChatGptAccount[]) => { accou
 }
 
 /** Same person in the same workspace. A missing email on either side counts as a match. */
-function sameIdentity(a: { accountId: string; email?: string }, b: { accountId: string; email?: string }): boolean {
+export function sameIdentity(a: { accountId: string; email?: string }, b: { accountId: string; email?: string }): boolean {
   if (a.accountId !== b.accountId) return false;
   return !a.email || !b.email || a.email.toLowerCase() === b.email.toLowerCase();
 }
@@ -245,6 +245,19 @@ export function updateChatGptAccount(home: string, id: string, change: { label?:
     if (!next[index]!.preferred) delete next[index]!.preferred;
     if (change.usageCap === null) delete next[index]!.usageCap;
     else if (change.usageCap !== undefined) next[index]!.usageCap = change.usageCap;
+    return { accounts: next, result: true };
+  });
+}
+
+/** Swap an account with its neighbour in the order accounts are tried. No field changes; past an end is a no-op. */
+export function moveChatGptAccount(home: string, id: string, direction: "up" | "down"): boolean {
+  return mutate(home, (accounts) => {
+    const index = accounts.findIndex((account) => account.id === id);
+    if (index < 0) return { result: false };
+    const other = index + (direction === "up" ? -1 : 1);
+    if (!accounts[other]) return { result: true };
+    const next = [...accounts];
+    [next[index], next[other]] = [next[other]!, next[index]!];
     return { accounts: next, result: true };
   });
 }

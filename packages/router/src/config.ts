@@ -78,6 +78,28 @@ export type ProviderCredential = {
  */
 export type ProviderLabel = { label?: string };
 
+/** Which of a provider's subscription accounts answers (account-policy.ts). Absent: stored order, failover only. */
+export type AccountPolicy = {
+  /** Default true. False: only the preferred (else first signed-in, unpaused) account serves. */
+  autoSwitch?: boolean;
+  /** Default "order". */
+  priority?: "order" | "most-remaining" | "reset-soonest";
+  /** Percent REMAINING at or below which an account is passed over; whole 0..90, default 0 = off. */
+  reserve?: { fiveHour?: number; weekly?: number; newChatFiveHour?: number; newChatWeekly?: number };
+};
+
+export function validAccountPolicy(value: unknown): value is AccountPolicy {
+  const record = (v: unknown, keys: string[]): v is Record<string, unknown> =>
+    !!v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).every((key) => keys.includes(key));
+  if (!record(value, ["autoSwitch", "priority", "reserve"])) return false;
+  if (value.autoSwitch !== undefined && typeof value.autoSwitch !== "boolean") return false;
+  if (value.priority !== undefined && !["order", "most-remaining", "reset-soonest"].includes(value.priority as string)) return false;
+  const reserve = value.reserve;
+  if (reserve === undefined) return true;
+  return record(reserve, ["fiveHour", "weekly", "newChatFiveHour", "newChatWeekly"]) &&
+    Object.values(reserve).every((n) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 90);
+}
+
 export type AnthropicCompatibleProvider = ProviderLabel & {
   /** An HTTP(S) endpoint that speaks Anthropic Messages (DeepSeek, Kimi, GLM, MiniMax, proxenos, ...). */
   type: "anthropic-compatible";
@@ -140,6 +162,7 @@ export type ChatGptProvider = ProviderLabel & {
   fast?: { main?: boolean; subagent?: boolean };
   /** Models offered in the GUI (the Codex backend has no listing endpoint). */
   models?: ProviderModel[];
+  accountPolicy?: AccountPolicy;
 };
 
 export type OpenAiCompatibleProvider = ProviderLabel & {
@@ -233,6 +256,8 @@ export type AnthropicProvider = ProviderLabel & {
    * native providers remain OpenAI-ingress-only and never start intercepting Claude traffic.
    */
   accountPool?: boolean;
+  /** Only with auth "claude-code". Inactive while `accountPool` is off, so it survives turning rotation off and on. */
+  accountPolicy?: AccountPolicy;
   models?: ProviderModel[];
   /** Show this provider's quota in the status bar's limits row. Default true (ignored when unreadable). */
   limits?: boolean;
@@ -583,6 +608,11 @@ export type Config = {
      * router wrote (recorded in `generated-agents.json`) are touched. Default true.
      */
     agentFiles?: boolean;
+    /**
+     * Also generate one pinned worker per stored account and model (`<name>-<account id prefix>`).
+     * False removes them and keeps the plain workers and account rotation. Default true.
+     */
+    accountAgents?: boolean;
     /**
      * Give generated workers only the tools a worker uses (read, edit, run, search, skills) instead of
      * every tool the session has. Each MCP server and plugin otherwise rides along on every worker
@@ -1024,6 +1054,11 @@ export function validate(c: Config): string[] {
         if (pool.filter((entry) => entry && typeof entry === "object" && entry.preferred === true).length > 1) errors.push(`provider ${name}: at most one credential may be preferred`);
       }
     }
+    const policy = (p as { accountPolicy?: unknown }).accountPolicy;
+    if (policy !== undefined) {
+      if (p.type !== "chatgpt" && !(p.type === "anthropic" && p.auth === "claude-code")) errors.push(`provider ${name}: accountPolicy needs a chatgpt provider or an anthropic one with auth "claude-code"`);
+      else if (!validAccountPolicy(policy)) errors.push(`provider ${name}: accountPolicy must contain autoSwitch?: boolean, priority?: "order"|"most-remaining"|"reset-soonest", reserve?: { fiveHour?, weekly?, newChatFiveHour?, newChatWeekly?: whole number 0..90 }`);
+    }
     if (p.type === "anthropic-compatible") {
       if (!/^https?:\/\//.test(p.url)) errors.push(`provider ${name}: url must start with http:// or https://`);
       if (p.preset !== undefined && typeof p.preset !== "string") errors.push(`provider ${name}: preset must be a string`);
@@ -1149,6 +1184,7 @@ export function validate(c: Config): string[] {
     return true;
   })) errors.push("cli.extraModels must be a list of entries with a non-empty string model, string name, optional string description and positive finite contextWindow");
   if (c.cli.agentFiles !== undefined && typeof c.cli.agentFiles !== "boolean") errors.push("cli.agentFiles must be true or false");
+  if (c.cli.accountAgents !== undefined && typeof c.cli.accountAgents !== "boolean") errors.push("cli.accountAgents must be true or false");
   if (c.cli.limitWorkerTools !== undefined && typeof c.cli.limitWorkerTools !== "boolean") errors.push("cli.limitWorkerTools must be true or false");
   if (c.listen.openaiPort !== undefined && !(c.listen.openaiPort >= 0 && c.listen.openaiPort < 65536)) errors.push("listen.openaiPort out of range");
   if (c.remote !== undefined) {

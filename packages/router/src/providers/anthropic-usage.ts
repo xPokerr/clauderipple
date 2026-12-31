@@ -273,6 +273,19 @@ export class ClaudeUsage {
     return this.readWithOf(this.last.get(owner));
   }
 
+  /**
+   * The cached reading for the account behind a credential, without asking anything. The "current"
+   * login can switch accounts, so a reading taken on another login (or one that cannot be placed) is none.
+   */
+  reading(credential: Credential): Record<string, unknown> | undefined {
+    const owner = credential.ownerId ?? credential.id;
+    const snapshot = this.last.get(owner);
+    if (owner !== "current") return snapshot;
+    const before = this.readWithOf(snapshot);
+    const key = loginAuthKey(credential.headers);
+    return before && key && before !== key && !this.sameLogin(before, key) ? undefined : snapshot;
+  }
+
   /** Whether two `loginAuthKey`s are known to be one account (`loginOf`); false when either is not placed. */
   private sameLogin(a: string, b: string): boolean {
     const account = this.opts.loginOf?.(a) ?? null;

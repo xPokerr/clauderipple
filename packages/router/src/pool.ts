@@ -23,6 +23,7 @@
 // committed: replacing it mid-stream produces two half-answers spliced together. The caller
 // enforces this; `Outcome.retryable` only ever means "if nothing has been sent yet".
 
+import { chooseAccount, lowWindow, primaryOf, type ProviderPolicy } from "./account-policy.ts";
 import { matchesAccountPin } from "./routing.ts";
 
 export type FailureKind =
@@ -247,6 +248,12 @@ export class CredentialPool {
   private readonly now: () => number;
   /** How long an idle conversation keeps its claim on a credential. */
   private readonly stickyTtlMs: number;
+  /** The owner's account rules for a provider, read live; a provider without one is untouched. */
+  private rulesOf: (provider: string) => ProviderPolicy | undefined = () => undefined;
+
+  usePolicy(rulesOf: (provider: string) => ProviderPolicy | undefined): void {
+    this.rulesOf = rulesOf;
+  }
 
   constructor(opts: { now?: () => number; stickyTtlMs?: number } = {}) {
     this.now = opts.now ?? Date.now;
@@ -325,21 +332,53 @@ export class CredentialPool {
     this.expireSticky();
     this.observePreference(provider, credentials);
     const stickyKey = conversation ? this.stickyKey(provider, conversation) : "";
-    if (conversation) {
-      const held = this.sticky.get(stickyKey);
-      if (held) {
-        const current = credentials.find((c) => (c.ownerId ?? c.id) === held.ownerId);
-        if (current && !current.paused && this.usable(provider, current.id, scope)) {
+    const rules = this.rulesOf(provider);
+    const switching = rules?.policy.autoSwitch !== false;
+    const held = conversation ? this.sticky.get(stickyKey) : undefined;
+    const usable = (c: Credential): boolean => !c.paused && this.usable(provider, c.id, scope);
+    let next: Credential | undefined;
+    if (switching && held) {
+      const current = credentials.find((c) => (c.ownerId ?? c.id) === held.ownerId);
+      if (current && usable(current)) {
+        next = (rules && this.awayFromLow(rules, current, credentials.filter(usable))) || current;
+        if (next === current) {
           held.at = this.now();
           return current;
         }
       }
     }
-    const usable = (c: Credential): boolean => !c.paused && this.usable(provider, c.id, scope);
-    const next = credentials.find((c) => c.preferred && usable(c)) ?? credentials.find(usable);
+    if (!next) {
+      const open = this.eligible(provider, credentials).filter(usable);
+      next = rules && switching ? chooseAccount(rules, open, !held) : open.find((c) => c.preferred) ?? open[0];
+    }
     if (!next) return null;
     if (conversation) this.sticky.set(stickyKey, { ownerId: next.ownerId ?? next.id, at: this.now() });
     return next;
+  }
+
+  /** The account a held conversation moves to because its own is low; undefined to stay. */
+  private awayFromLow(rules: ProviderPolicy, current: Credential, open: readonly Credential[]): Credential | undefined {
+    const owner = current.ownerId ?? current.id;
+    const low = lowWindow(rules.policy, rules.quota(owner, current));
+    if (!low) return undefined;
+    const others = open.filter((c) => c !== current && !lowWindow(rules.policy, rules.quota(c.ownerId ?? c.id, c)));
+    const next = chooseAccount(rules, others, false);
+    if (next) rules.log(`conversation moved off account ${owner.slice(0, 8)}: ${low.window} window has ${Math.round(low.remaining)}% left (reserve ${low.limit}%)`);
+    return next;
+  }
+
+  /** The credentials the owner lets this provider use: all of them, or the one under `autoSwitch: false`. */
+  eligible<T extends Credential>(provider: string, credentials: readonly T[]): readonly T[] {
+    const rules = this.rulesOf(provider);
+    if (rules?.policy.autoSwitch !== false) return credentials;
+    const primary = primaryOf(rules.roster());
+    return credentials.filter((c) => (c.ownerId ?? c.id) === primary);
+  }
+
+  /** Whether this one credential could answer right now, whatever the policy says about using it. */
+  canServe(provider: string, credential: Credential, scope?: string): boolean {
+    this.remember(provider, [credential]);
+    return !credential.paused && this.usable(provider, credential.id, scope);
   }
 
   /**
@@ -382,7 +421,7 @@ export class CredentialPool {
    */
   hasUsable(provider: string, credentials: readonly Credential[], scope?: string): boolean {
     this.remember(provider, credentials);
-    return credentials.some((c) => !c.paused && this.usable(provider, c.id, scope));
+    return this.eligible(provider, credentials).some((c) => this.canServe(provider, c, scope));
   }
 
   /**
@@ -567,7 +606,7 @@ export class CredentialPool {
 export function pinnedCredential<T extends Credential>(provider: string, credentials: readonly T[], pin: string | undefined, pool: CredentialPool, scope?: string): T | undefined {
   if (!pin) return undefined;
   const pinned = credentials.find((credential) => matchesAccountPin(credential.ownerId, pin));
-  return pinned && pool.hasUsable(provider, [pinned], scope) ? pinned : undefined;
+  return pinned && pool.canServe(provider, pinned, scope) ? pinned : undefined;
 }
 
 /**

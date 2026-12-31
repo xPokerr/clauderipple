@@ -524,6 +524,62 @@ export const PRESETS: ProviderPreset[] = [
     notes: "Chat Completions and streaming usage are documented; model discovery avoids stale account/model identifiers.",
     docsUrl: "https://docs.fireworks.ai/tools-sdks/openai-compatibility",
   },
+  // Docs: https://inferhub.dev/docs/api
+  {
+    id: "inferhub",
+    kind: "openai-compatible",
+    name: "InferHub",
+    vendorUrl: "https://inferhub.dev/",
+    anthropicBaseUrl: "https://api.inferhub.dev/v1",
+    authHeader: "authorization-bearer",
+    modelsUrl: "https://api.inferhub.dev/v1/models",
+    modelsAuthHeader: "authorization-bearer",
+    // Listed by GET /v1/models with these levels on its `<prefix>/minimax-m4` rows (2026-12-27).
+    fallbackModels: [{ id: "minimax-m4", name: "MiniMax M4", effortLevels: ["low", "medium", "high", "xhigh", "max"] }],
+    // Each model states its own `reasoning_levels`; a provider-wide ladder would cover the ones that state none.
+    effortLevels: [],
+    thinking: "none",
+    verified: false,
+    notes: "Measured 2026-12-27: the model list answers without a key and states reasoning levels per model. Chat turns with a real key were not tested.",
+    docsUrl: "https://inferhub.dev/docs/api",
+  },
+  // Docs: https://lutheos.com/en/docs
+  {
+    id: "lutheos",
+    kind: "openai-compatible",
+    name: "Lutheos",
+    vendorUrl: "https://lutheos.com/",
+    anthropicBaseUrl: "https://lutheos.com/v1",
+    authHeader: "authorization-bearer",
+    modelsUrl: "https://lutheos.com/v1/models",
+    modelsAuthHeader: "authorization-bearer",
+    fallbackModels: [{ id: "deepseek-v4.1-flash-abliterated", name: "DeepSeek V4.1 Flash 1214 Abliterated", effortLevels: ["high", "max"] }],
+    // Not documented and not measured: the two levels the owner of this fork uses on the DeepSeek
+    // model. Lutheos's published model-list schema carries no levels, so discovery cannot supply them.
+    effortLevels: ["high", "max"],
+    thinking: "none",
+    verified: false,
+    notes: "Base URL, Chat Completions and the model id are from the vendor's docs; the model list needs a key. The effort levels are unmeasured, and chat turns with a real key were not tested.",
+    docsUrl: "https://lutheos.com/en/docs",
+  },
+  // Docs: https://github.com/yetone/magpie
+  {
+    id: "magpie",
+    kind: "openai-compatible",
+    name: "Magpie (local)",
+    vendorUrl: "https://github.com/yetone/magpie",
+    anthropicBaseUrl: "http://127.0.0.1:3425/v1",
+    authHeader: "authorization-bearer",
+    modelsUrl: "http://127.0.0.1:3425/v1/models",
+    modelsAuthHeader: "authorization-bearer",
+    // The list is the user's own routing groups, so there is nothing to suggest.
+    fallbackModels: [],
+    effortLevels: [],
+    thinking: "none",
+    verified: false,
+    notes: "Measured 2026-12-27: the local model list answers without a key and states reasoning levels per model. Chat turns were not tested. The upstreams it routes to may be paid.",
+    docsUrl: "https://github.com/yetone/magpie",
+  },
   // Docs: https://docs.ollama.com/api/openai-compatibility
   {
     id: "ollama",
