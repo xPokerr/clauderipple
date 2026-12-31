@@ -8,7 +8,7 @@ export const MAX_ROUNDS = 25
 export const MAX_MS = 2 * 60 * 60 * 1000
 
 const autonomy = `Run already permitted local tests, builds and checks without asking. Fix in-scope failures and verify again. Use safe reversible defaults. Finish independent work before asking for a decision only the person can make. Never bypass approvals or expand scope.`
-export const finish = `Call ${DONE_CALL} with a summary and reason: complete (report verification or why it was not possible), blocked (name the necessary decision or permission), or waiting (set waitId to the pending task or cron ID; use ScheduleWakeup for an ID-less scheduled wake-up).`
+export const finish = `Call ${DONE_CALL} with a summary and reason: complete (report verification or why it was not possible), blocked (name the necessary decision or permission), or waiting (set waitId to the pending task or cron ID; for ScheduleWakeup without an ID, use its exact wake-up prompt as waitId).`
 
 export const PROMPT = `# Persistent mode
 

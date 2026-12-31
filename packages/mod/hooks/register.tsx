@@ -4119,10 +4119,9 @@ export const register: Register = on => {
     const result = await next(e)
     const run = await read($, persistent)
     if (!run || result.block !== undefined || result.preventContinuation) return result
-    // ScheduleWakeup returns a timestamp rather than a cron ID.
-    const waiting = run.waitId === 'ScheduleWakeup'
-      ? e.session_crons?.some(job => !job.recurring)
-      : e.background_tasks?.some(task => task.id === run.waitId) || e.session_crons?.some(job => job.id === run.waitId)
+    // ScheduleWakeup returns no ID; match its one-shot prompt, not any scheduled job.
+    const waiting = run.waitId && (e.background_tasks?.some(task => task.id === run.waitId) ||
+      e.session_crons?.some(job => job.id === run.waitId || (!job.recurring && job.prompt === run.waitId)))
     const stop = onStop(run, await $.clock.now(), !!waiting, persistentWorked)
     await update($, persistent, current => current?.startedAt === run.startedAt ? stop.run : current)
     if (stop.block === undefined) return result
