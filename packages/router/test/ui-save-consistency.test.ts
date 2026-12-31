@@ -139,10 +139,8 @@ async function harness(initial = fixture()) {
     ${block('function modChanges(', '/** Take the router')}
     ${block('let modalCleanup =', 'function openClaudeAccountConsent(')}
     ${block('const MODEL_SLOTS =', 'function clientPickerSelections(')}
-    ${block('let workerToolsBusy =', 'function renderWorkerTools(')}
-    ${block('async function saveWorkerTools(', 'async function renderCodexClient(')}
-    const renderWorkerTools = () => {};
-    const toggleWorkerTools = (enabled) => saveWorkerTools({ limitWorkerTools: enabled }, {});
+    ${block('async function toggleWorkerTools(', 'async function renderCodexClient(')}
+    const renderClients = () => {};
     let status = { providers: {} };
     const providersOffering = () => ['p'];
     return { loadSlots, saveSlots, scheduleSlotsSave, slotRow, toggleWorkerTools, saveModelSlots,

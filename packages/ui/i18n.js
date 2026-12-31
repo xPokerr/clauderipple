@@ -4475,19 +4475,6 @@ I18N.es["providers.chatgptSignInUrl"] = "Enlace de inicio de sesión de ChatGPT"
 I18N.pt["providers.chatgptSignInUrl"] = "Link de login do ChatGPT";
 I18N.fr["providers.chatgptSignInUrl"] = "Lien de connexion à ChatGPT";
 
-const workerProfileCopy = {
-  en: ["Worker tool profile", "For ChatGPT and Command Code DeepSeek workers", "Off", "Automatic", "Always", "Workers keep all their tools unless the task asks for local tools only.", "The main agent asks for the light profile when a task only needs local tools.", "Workers use the light profile unless the task asks for all tools.", "Recommended.", "The light profile hides MCP tools sent up front. It cannot bring back tools excluded by Limit worker tools."],
-  ko: ["워커 도구 프로필", "ChatGPT 및 Command Code DeepSeek 워커에 적용", "끄기", "자동", "항상", "작업에서 로컬 도구만 요청하지 않으면 모든 도구를 유지합니다.", "로컬 도구만 필요한 작업에는 메인 에이전트가 경량 프로필을 요청합니다.", "작업에서 모든 도구를 요청하지 않으면 경량 프로필을 사용합니다.", "권장합니다.", "경량 프로필은 처음부터 전달되는 MCP 도구를 숨깁니다. 워커 도구 제한으로 제외된 도구는 복원할 수 없습니다."],
-  zh: ["工作代理工具配置", "适用于 ChatGPT 和 Command Code DeepSeek 工作代理", "关闭", "自动", "始终", "除非任务要求只使用本地工具，否则保留所有工具。", "任务只需要本地工具时，主代理会请求精简配置。", "除非任务要求使用所有工具，否则使用精简配置。", "推荐。", "精简配置会隐藏预先发送的 MCP 工具，无法恢复被「限制 Worker 工具」排除的工具。"],
-  ja: ["ワーカーのツールプロファイル", "ChatGPT と Command Code の DeepSeek ワーカーが対象", "オフ", "自動", "常に", "タスクでローカルツールのみに指定されない限り、すべてのツールを使えます。", "ローカルツールだけで足りるタスクでは、メインエージェントが軽量プロファイルを指定します。", "タスクですべてのツールを求められない限り、軽量プロファイルを使います。", "おすすめ。", "軽量プロファイルは最初から渡される MCP ツールを隠します。「ワーカーツールを制限」で除外されたツールは復元できません。"],
-  es: ["Perfil de herramientas de los workers", "Para workers de ChatGPT y de DeepSeek en Command Code", "Desactivado", "Automático", "Siempre", "Los workers conservan todas sus herramientas salvo que la tarea pida solo las locales.", "El agente principal pide el perfil ligero cuando la tarea solo necesita herramientas locales.", "Los workers usan el perfil ligero salvo que la tarea pida todas las herramientas.", "Recomendado.", "El perfil ligero oculta las herramientas MCP enviadas de entrada. No puede recuperar las herramientas excluidas por el límite de herramientas de los workers."],
-  pt: ["Perfil de ferramentas dos workers", "Para workers do ChatGPT e do DeepSeek no Command Code", "Desligado", "Automático", "Sempre", "Os workers mantêm todas as suas ferramentas, a menos que a tarefa peça apenas as locais.", "O agente principal pede o perfil leve quando a tarefa precisa apenas de ferramentas locais.", "Os workers usam o perfil leve, a menos que a tarefa peça todas as ferramentas.", "Recomendado.", "O perfil leve oculta as ferramentas MCP enviadas de início. Ele não restaura ferramentas excluídas pelo limite de ferramentas dos workers."],
-  fr: ["Profil d’outils des workers", "Pour les workers ChatGPT et DeepSeek via Command Code", "Désactivé", "Automatique", "Toujours", "Les workers gardent tous leurs outils, sauf si la tâche demande uniquement les outils locaux.", "L’agent principal demande le profil léger quand seuls les outils locaux sont nécessaires.", "Les workers utilisent le profil léger, sauf si la tâche demande tous les outils.", "Recommandé.", "Le profil léger masque les outils MCP envoyés dès le départ. Il ne rétablit pas les outils exclus par la limitation des outils des workers."],
-};
-const workerProfileKeys = ["title", "scope", "off", "auto", "always", "offNote", "autoNote", "alwaysNote", "recommended", "help"];
-const workerProfileDictionary = (lang) => Object.fromEntries(workerProfileKeys.map((key, index) => [`workerProfile.${key}`, workerProfileCopy[lang][index]]));
-for (const lang of Object.keys(I18N)) Object.assign(I18N[lang], workerProfileDictionary(lang));
-
 /** The languages offered, each named in itself, in the order the selector lists them. */
 const LANGUAGES = [
   ["en", "English"], ["ko", "한국어"], ["zh", "简体中文"], ["ja", "日本語"], ["es", "Español"], ["pt", "Português (BR)"], ["fr", "Français"],

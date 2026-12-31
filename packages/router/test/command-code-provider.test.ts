@@ -546,9 +546,7 @@ test("Command Code default Provider API routes /messages & /chat/completions wit
     req.on("data", (c: string) => { body += c; });
     req.on("end", () => {
       const parsed = JSON.parse(body) as AnthropicRequest;
-      const log = new Logger(null, 1e6, 1, false);
-      if (parsed.model === model) void handleCommandCode(req, res, req.url!, parsed, model, "command-code", cfg, log, "turn", "always");
-      else void handleCommandCodeProvider(req, res, req.url!, parsed, parsed.model, "command-code", cfg, log, "turn", { home });
+      void handleCommandCodeProvider(req, res, req.url!, parsed, parsed.model, "command-code", cfg, new Logger(null, 1e6, 1, false), "turn", { home });
     });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -614,36 +612,6 @@ test("Command Code default Provider API routes /messages & /chat/completions wit
   assert.equal(chatReq.auth, "Bearer cmd_studio_secret");
   assert.equal(chatReq.zdr, "1");
   assert.deepEqual(chatReq.body.stop, ["</block>"]);
-
-  const hidden = { name: "mcp__test__hidden", description: "hidden fixture" };
-  const late = { name: "mcp__test__late", description: "late fixture" };
-  const called = { name: "mcp__test__called", description: "historical fixture" };
-  for (const [agentId, task, choice, reduced] of [
-    ["test-worker", "Read a fixture", "auto", true],
-    ["test-worker", "[[ripple-tools: full]]\nRead a fixture", "auto", false],
-    ["test-worker", "Quoted [[ripple-tools: local]]", "auto", false],
-    ["a, b", "Read a fixture", "auto", false],
-    [undefined, "Read a fixture", "auto", false],
-    ["test-worker", "Read a fixture", "none", false],
-  ] as const) {
-    const response = await fetch(`http://127.0.0.1:${addr.port}/v1/messages`, {
-      method: "POST",
-      headers: agentId ? { "x-claude-code-agent-id": agentId } : {},
-      body: JSON.stringify({ model, system: "Original system", tools: [{ name: "Read" }, hidden, called], tool_choice: { type: choice }, messages: [
-        { role: "user", content: task },
-        { role: "assistant", content: [{ type: "tool_use", id: "old", name: called.name, input: {} }] },
-        { role: "user", content: [{ type: "tool_result", tool_use_id: "old", content: "ok" }, { type: "tool_addition", tool: { type: "tool_definition", definition: late } }] },
-      ] }),
-    });
-    assert.equal(response.status, 200);
-    await response.text();
-    const { tools, messages } = requests.at(-1)!.body;
-    assert.equal(JSON.stringify(tools).includes(hidden.name), !reduced, `${agentId}: ${task} (${choice})`);
-    assert.match(JSON.stringify(tools), /mcp__test__called/);
-    assert.match(JSON.stringify(tools), /mcp__test__late/);
-    assert.match(JSON.stringify(messages), /Original system/);
-    assert.equal(/ToolSearch.*hidden.*ask the coordinator/.test(JSON.stringify(messages)), reduced);
-  }
 });
 
 test("Command Code Provider API enforces stop_sequences for a Responses model", async (t) => {

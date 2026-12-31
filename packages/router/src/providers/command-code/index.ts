@@ -8,8 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify, stripVTControlCharacters } from "node:util";
 import type http from "node:http";
 import type { Writable } from "node:stream";
-import type { CommandCodeProvider, WorkerToolProfileMode } from "../../config.ts";
-import { localWorkerTools, LOCAL_WORKER_TOOLS_NOTE, supportsWorkerToolProfile, validWorkerToolHeader } from "../../worker-tools.ts";
+import type { CommandCodeProvider } from "../../config.ts";
 import { promptAdditions } from "../../identity.ts";
 import type { Logger } from "../../log.ts";
 import { envelopeFor } from "../../reasoning.ts";
@@ -296,15 +295,7 @@ export async function handleCommandCode(
   cfg: CommandCodeProvider,
   log: Logger,
   kind: RequestKind,
-  profileMode?: WorkerToolProfileMode,
 ): Promise<OpenAiOutcome & { upstreamCalled?: false }> {
-  if (!path.startsWith("/v1/messages/count_tokens") && supportsWorkerToolProfile(cfg.type, model) && validWorkerToolHeader(req.headers["x-claude-code-agent-id"])) {
-    const tools = localWorkerTools(body, profileMode);
-    if (tools) {
-      const system = typeof body.system === "string" ? [{ type: "text", text: body.system }] : body.system ?? [];
-      body = { ...body, tools, system: [...system, { type: "text", text: LOCAL_WORKER_TOOLS_NOTE }] };
-    }
-  }
   if (cfg.transport === "cli") return handleCommandCodeCli(res, path, body, model, provider, cfg, log, kind);
   if (cfg.transport === "api") return handleCommandCodeApi(res, path, body, model, provider, cfg, log, kind, { executable: await commandCodeExecutable(cfg.cli) });
   return handleCommandCodeProvider(req, res, path, body, model, provider, cfg, log, kind);

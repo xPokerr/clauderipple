@@ -11,10 +11,8 @@
 // for a request that is not a conversation at all, from its system prompt (see `conversationKey`).
 
 import crypto from "node:crypto";
-import type { WorkerToolProfileMode } from "../../config.ts";
+import { deferredToolDefinitions } from "../../compat.ts";
 import { identityLine } from "../../identity.ts";
-import { declaredTools, isServerTool, localWorkerTools, LOCAL_WORKER_TOOLS_NOTE } from "../../worker-tools.ts";
-export { declaredTools, isServerTool } from "../../worker-tools.ts";
 import { encodeEnvelope, envelopeFor, isOurSignature, replayableReasoning, type Envelope, type ReplayedReasoning } from "../../reasoning.ts";
 
 // ---- Anthropic side -----------------------------------------------------------------
@@ -117,9 +115,6 @@ export type TranslateOptions = {
    * `x-claude-code-agent-id` header (CLI 2.1.304), and only a subagent's request carries it.
    */
   subagent?: boolean;
-  /** False when the worker header is ambiguous; does not change subagent-specific routing or Fast. */
-  workerToolProfile?: boolean;
-  workerToolProfileMode?: WorkerToolProfileMode;
   /** Filled in as the input is built: how many items were replayed, and how many were unreadable. */
   carried?: { replayed: number; undecodable: number };
   /** Names the reason a carrier was dropped. Absent in tests, where the counts are enough. */
@@ -324,6 +319,17 @@ export function toolNameForResponses(name: string): string {
 // to `claude-haiku-4-5`, which passes through to Anthropic and never reaches an adapter. Which model
 // that is, is a server-side flag we do not own, so this guards the day it changes. The `advisor`
 // server tool does arrive: see `droppedServerToolNote`.
+export function isServerTool(tool: AnthropicTool): boolean {
+  const type = (tool as { type?: unknown }).type;
+  return type !== undefined && type !== "custom";
+}
+
+/** All declarations this stateless request carries, with explicit/first-deferred precedence. */
+export function declaredTools(req: AnthropicRequest): AnthropicTool[] {
+  const lifted = deferredToolDefinitions(req.messages, req.tools);
+  return lifted.length > 0 ? [...(req.tools ?? []), ...lifted] : req.tools ?? [];
+}
+
 /** Names of the tools this request declares that no translated provider can run. */
 export function serverToolNames(tools: AnthropicTool[] | undefined): Set<string> {
   const names = new Set<string>();
@@ -469,9 +475,7 @@ export function toResponsesRequest(req: AnthropicRequest, opts: TranslateOptions
     flush();
   }
 
-  const localDeclarations = opts.subagent === true && opts.workerToolProfile !== false ? localWorkerTools(req, opts.workerToolProfileMode) : undefined;
-  const declarations = localDeclarations ?? declaredTools(req);
-  if (localDeclarations) parts.push(LOCAL_WORKER_TOOLS_NOTE);
+  const declarations = declaredTools(req);
   const dropped = serverToolNames(declarations);
   const tools = declarations
     .filter((t) => typeof t.name === "string" && !dropped.has(t.name))

@@ -390,7 +390,9 @@ you map go to your provider, everything else goes to Anthropic byte for byte.
 - **Subagent name tags.** The background-task panel shows `Terra·high · Review`
   instead of a generic "Agent".
 - **The ripple mod, above the prompt.** A band shows the reasoning effort, context, cache
-  timer, and which model answered your last request with its cache hit. A small judge
+  timer, and which model answered your last request with its cache hit. On desktop,
+  a small `dev` badge appears at the bottom right when the router runs from a source
+  checkout with `CLAUDERIPPLE_DEV_BUILD=1`; packaged builds never show it. A small judge
   model (Haiku 5.5 or Jev) reads each prompt with the recent turns and sets the effort,
   low through max, and asking for a level in chat ("use xhigh for this") sets it for that
   message, within the subscription-saving cap if you turned that on. Delegated
@@ -634,27 +636,6 @@ the read, edit, run, search and skill tools, which cut one worker's first
 request from about 33k to 9k tokens. Such a worker has no browser or simulator
 tools. A worker that needs them belongs in an agent file of your own, which is
 never touched.
-
-**Clients → Claude Code add-ons → Worker tool profile** (`cli.workerToolProfile`)
-works with ChatGPT workers and DeepSeek workers on Command Code (all three
-transports). It is separate from **Limit worker tools** above:
-
-- **Off** (default): only a task marked `[[ripple-tools: local]]` uses the light profile.
-- **Automatic**: generated worker descriptions tell the main agent to add the
-  local marker only when the task needs local tools. An unmarked task still uses all inherited tools.
-- **Always**: eligible workers use the light profile unless the task starts with `[[ripple-tools: full]]`.
-
-Put the marker at the start of the task, after the routing marker and optional
-`Model reason:` line if present. In a Workflow, put it in the computed task, not
-in the relayed user request. Request `full` for work that needs hidden browser,
-simulator, artifact, or other MCP tools. The light profile hides eagerly declared
-MCP tools but retains deferred tools, late additions, and tools used in history.
-ToolSearch cannot recover hidden tools; ask the coordinator to continue with `full`.
-Neither marker changes permissions or restores tools excluded by **Limit worker tools**.
-
-A previous live run covered 12 synthetic single-call requests. Across the five
-matched task pairs, `local` used 52.3% fewer total tokens and 12.5% fewer uncached
-input tokens. Savings and task quality are not verified on long real sessions.
 
 With a ChatGPT provider configured, images come from the same subscription:
 

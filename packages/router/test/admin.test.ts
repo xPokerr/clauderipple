@@ -1783,26 +1783,6 @@ test("PUT /api/config keeps cli.accountAgents and refuses a non-boolean", async 
   });
 });
 
-test("PUT /api/config saves each worker tool profile without changing the worker tools switch", async () => {
-  await withAdmin(makeCfg(), async ({ port, configFile }) => {
-    const url = `${base()}:${port}/api/config`;
-    const put = async (workerToolProfile: unknown) => {
-      const current = await (await fetch(url)).json() as Config;
-      return fetch(url, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...current, cli: { ...current.cli, limitWorkerTools: true, workerToolProfile } }) });
-    };
-    for (const mode of ["auto", "always", "off"]) {
-      assert.equal((await put(mode)).status, 200);
-      const { cli } = JSON.parse(fs.readFileSync(configFile, "utf8")) as Config;
-      assert.equal(cli.workerToolProfile, mode);
-      assert.equal(cli.limitWorkerTools, true);
-    }
-    const bad = await put(null);
-    assert.equal(bad.status, 400);
-    assert.match(await bad.text(), /cli\.workerToolProfile must be off, auto, or always/);
-    assert.equal((JSON.parse(fs.readFileSync(configFile, "utf8")) as Config).cli.workerToolProfile, "off");
-  });
-});
-
 test("PUT /api/config warns when accepted rules name an ingress-only provider", async () => {
   await withAdmin(makeCfg(), async ({ port }) => {
     const next = makeCfg({

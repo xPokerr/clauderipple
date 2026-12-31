@@ -1615,7 +1615,10 @@ function renderClients() {
   modSwitch.checked = modEnabled;
   modSwitch.disabled = statusModBusy;
   modSwitch.onchange = () => { modSwitch.disabled = true; void toggleStatusMod(!modEnabled); };
-  renderWorkerTools();
+  const toolsLimited = Boolean(currentConfig.cli && currentConfig.cli.limitWorkerTools);
+  const toolsSwitch = $("#client-worker-tools-toggle");
+  toolsSwitch.checked = toolsLimited;
+  toolsSwitch.onchange = () => { toolsSwitch.disabled = true; void toggleWorkerTools(!toolsLimited).finally(() => { toolsSwitch.disabled = false; }); };
   void renderCodexClient();
   const groups = groupedModels(currentConfig);
   const mapped = Object.entries(currentConfig.routes || {}).map(([source, route]) => {
@@ -2421,45 +2424,16 @@ async function toggleStatusMod(enabled) {
     void refreshHealth();
   }
 }
-let workerToolsBusy = false;
-function renderWorkerTools() {
-  const cli = currentConfig.cli || {};
-  const mode = cli.workerToolProfile || "off";
-  const toggle = $("#client-worker-tools-toggle");
-  toggle.checked = Boolean(cli.limitWorkerTools);
-  toggle.disabled = workerToolsBusy;
-  toggle.onchange = () => void saveWorkerTools({ limitWorkerTools: toggle.checked }, toggle);
-  for (const radio of document.querySelectorAll('#tool-profile input')) {
-    radio.checked = radio.value === mode;
-    radio.disabled = workerToolsBusy;
-    radio.onchange = () => void saveWorkerTools({ workerToolProfile: radio.value }, radio);
-  }
-  const description = $("#tool-profile-description");
-  const text = t(`workerProfile.${mode}Note`);
-  if (description.dataset.text !== text) {
-    description.dataset.text = text;
-    description.replaceChildren(...(mode === "auto" ? [el("strong", { text: t("workerProfile.recommended") }), " "] : []), text);
-  }
-}
-async function saveWorkerTools(patch, control) {
-  if (!currentConfig || workerToolsBusy) return;
-  const restoreFocus = document.activeElement === control;
-  workerToolsBusy = true;
-  renderWorkerTools();
+async function toggleWorkerTools(enabled) {
+  if (!currentConfig) return;
+  const next = clone(await latestConfig());
+  next.cli = { ...(next.cli || {}), limitWorkerTools: enabled };
   try {
-    const next = clone(await latestConfig());
-    next.cli = { ...(next.cli || {}), ...patch };
     const out = await configRequest(next);
     currentConfig = next;
     configSaved(out, t("common.saved"));
   } catch (error) { toast(t("common.saveFailed"), true, error.message); }
-  finally {
-    workerToolsBusy = false;
-    renderWorkerTools();
-    if (restoreFocus && document.activeElement === document.body) {
-      (control.type === "radio" ? $('#tool-profile input:checked') : control)?.focus();
-    }
-  }
+  renderClients();
 }
 async function renderCodexClient() {
   const path = $("#client-codex-rows");

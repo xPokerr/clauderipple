@@ -21,17 +21,11 @@ cache), instead of the plugin's single active account for everything.
 2. Use the connected subscription for effort judging and the existing Jev test without new login, keys or secret copies.
 3. Test missing account and failure fallback, existing sources and UI. No live changes.
 
-# Worker tool profiles
+# Desktop dev badge
 
 ## Now
-- On Clients, keep **Limit worker tools** and add a separate **Worker tool profile** setting for ChatGPT and Command Code DeepSeek workers. Persist it as `cli.workerToolProfile`.
-- **Off** (default) accepts only `[[ripple-tools: local]]` opt-ins. **Automatic** adds that instruction to covered generated agent descriptions for tasks that only need local tools. **Always** defaults to light; `[[ripple-tools: full]]` requests the inherited catalog.
-- Keep the full catalog on invalid worker headers, ambiguous tasks or markers, attachments, or non-automatic `tool_choice`. Keep local tools, client-deferred tools, late additions, and tools used in history. Tell workers that ToolSearch cannot recover hidden tools and to ask their coordinator for `full`.
+- Show `dev` at the bottom right of the desktop band only for source checkouts started with `CLAUDERIPPLE_DEV_BUILD=1`.
 
 ## Progress
-- Both provider paths use the shared filter. The revisioned config API, generated descriptions, and dashboard keep the two settings independent. Existing dev badge and title-prefix work is unchanged.
-- Verified offline: 135 targeted/serial tests, the revisioned config regression, typecheck, mod check, and 337 mod tests. The real Client page was checked with fake data: mouse and keyboard selection, independent switch, persistence after reload, and narrow layout.
-- Full suite with a fresh home: 5,680 passed, 18 skipped, 3 failed. The known `allowLongSilences` failure remains; the small/fast slot test passed. Two legacy Desktop direct-mode cases failed in the full run but passed in isolation on both the updated code and the prior `dev` tip. No provider calls, install changes, or restart.
-
-## Later
-- Verify cache hit rate and task quality on representative long sessions before wider rollout.
+- Verified the badge offline: typecheck, source-build detection, the admin response, and desktop rendering passed.
+- Tried and dropped the light worker tool profile: real sessions already defer MCP tools (last commit with the profile: `9f377af8`).
