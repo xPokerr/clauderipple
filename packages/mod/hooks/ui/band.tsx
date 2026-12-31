@@ -46,7 +46,7 @@ import { gaugeStep } from './signal'
 import type { Signal } from './signal'
 import { cacheTone, chOf, clip, contextTone, displayWidth, limitTone, providerColor, textTone } from './theme'
 import type { BandActions, DashboardView, Frame, LimitGroup } from './view'
-import { EFFORTS, bandClaudeLimit, bandLimitGroups, bandLimitNumbered, bandLimitsHidden, compactNumber, effortIndex, effortLabel, effortName, exhaustLeft, exhaustSentence, exhaustShort, exhaustShortWidest, firstOfProvider, isRich, limitGroupName, limitGroups, limitItemName, limitItemTip, limitItemTone, limitName, minutesLeft, modelName, narrowLimitGroups, rateText, resetsLabel, seconds } from './view'
+import { EFFORTS, bandClaudeLimit, bandLimitGroups, bandLimitNumbered, bandLimitsHidden, compactNumber, effortIndex, effortLabel, effortName, exhaustLeft, exhaustSentence, exhaustShort, exhaustShortWidest, firstOfProvider, isRich, limitGroupName, limitGroups, limitItemName, limitItemTip, limitItemTone, limitName, minutesLeft, modelName, narrowLimitGroups, rateText, resetShort, resetsLabel, seconds } from './view'
 
 /** Growing ripples: low → max. */
 const RIPPLE_CHAR = ['·', '∘', '○', '◎', '◉']
@@ -738,14 +738,16 @@ function limitGroupCells(group: LimitGroup, name: string, lang: Lang, now: numbe
   return head + 1 + items + gaps + (word ? 1 + Math.ceil(textPx(word) / CELL_PX) : 0)
 }
 
-function limitGroupDrawn(el: Els, frame: Frame, group: LimitGroup, name: string, save: boolean, density: LimitDensity, hug = false): { node: RenderNode; tips: { key: string; text: string }[] } {
+function limitGroupDrawn(el: Els, frame: Frame, group: LimitGroup, name: string, save: boolean, density: LimitDensity, hug = false, pressable = false): { node: RenderNode; tips: { key: string; text: string }[] } {
   const { Box, Text } = el
   const dot = providerColor(group.type ?? group.provider)
   const word = saveWord(group, save, frame.lang)
-  const tipOf = (item: LimitItem) => limitItemTip(item, name, frame.lang, frame.now)
+  // A pressable row has one card, the row's: a figure with a hover scope of its own takes the light
+  // from it and has no tip to show instead, so the pointer finds nothing there.
+  const tipOf = (item: LimitItem) => (pressable ? '' : limitItemTip(item, name, frame.lang, frame.now))
   // Compact: one figure run for the group, its tip naming every window in turn.
   const items = density === 'compact'
-    ? [compactDrawn(el, frame, group, 'limits-' + group.key, group.items.map(tipOf).join(' · '), frame.lang, hug)]
+    ? [compactDrawn(el, frame, group, 'limits-' + group.key, pressable ? '' : group.items.map(tipOf).join(' · '), frame.lang, hug)]
     : group.items.map((item, ii) => limitItemDrawn(el, frame, item, 'limits-' + group.key + '-' + ii, tipOf(item), density, hug && ii === group.items.length - 1))
   return {
     node: (
@@ -787,6 +789,7 @@ function forecastTips(groups: readonly LimitGroup[], numbered: (g: LimitGroup) =
  * window's own tip (its name and reset) gives way to that one.
  */
 function limitsCardText(groups: readonly LimitGroup[], numbered: (g: LimitGroup) => boolean, frame: Frame, cols: number): string {
+  if (groups.length > 1) return multiLimitsCardText(groups, numbered, frame, cols)
   const { lang, now } = frame
   const title = t(lang, 'band.tipLimits')
   const usage = t(lang, 'band.tipLimitsUsage')
@@ -815,6 +818,34 @@ function devBadge(el: Els, frame: Frame): RenderNode {
   return <Box key="band-dev" width={DEV_BADGE_CELLS} flexShrink={0} justifyContent="flex-end"><Text size="caption" wrap="clip" {...lookOf(frame).sub}>dev</Text></Box>
 }
 
+function multiLimitsCardText(groups: readonly LimitGroup[], numbered: (g: LimitGroup) => boolean, { lang, now }: Frame, cols: number): string {
+  const title = t(lang, 'band.tipLimits')
+  const names = groups.map(group => limitGroupName(group, numbered(group)))
+  const details = groups.flatMap((group, i) => {
+    const pace = group.items.flatMap(item => {
+      const left = exhaustLeft(item, now)
+      return left === null ? [] : [{ item, left }]
+    }).sort((a, b) => a.left - b.left)[0]
+    if (pace) return [{ i, text: limitItemName(pace.item, lang) + ' ' + exhaustShort(pace.left, lang), priority: 0 }]
+    const next = group.items.flatMap(item => {
+      const at = Date.parse(item.resetsAt ?? '')
+      return at > now ? [{ item, at }] : []
+    }).sort((a, b) => a.at - b.at)[0]
+    if (!next) return []
+    const reset = resetShort(next.item.resetsAt, now, lang)
+    return reset ? [{ i, text: limitItemName(next.item, lang) + ' (' + reset + ')', priority: 1 }] : []
+  })
+  // Keep every visible group on the line; spend the remaining space on pace before resets.
+  const parts = names.slice()
+  const summary = () => parts.join(' · ')
+  if (tipWidth(title, summary()) > cols) return t(lang, 'band.tipLimitsUsage')
+  for (const { i, text } of details.sort((a, b) => a.priority - b.priority)) {
+    parts[i] = names[i] + ' ' + text
+    if (tipWidth(title, summary()) > cols) parts[i] = names[i]!
+  }
+  return summary()
+}
+
 function limitsRowDrawn(el: Els, frame: Frame, view: DashboardView, budget: number, onPress?: () => void): { node: RenderNode; tips: { key: string; text: string }[] } | null {
   const { Box, Button } = el
   const plan = limitsRowPlan(frame, view, budget, !!onPress)
@@ -824,7 +855,7 @@ function limitsRowDrawn(el: Els, frame: Frame, view: DashboardView, budget: numb
   const card = frame.surface === 'desktop' ? onPress : undefined
   // Pressable, the row's last figure takes only what it draws: the cells its estimate had to spare
   // sat inside the light on the right side alone (2026-12-27).
-  const drawn = groups.map((g, i) => limitGroupDrawn(el, frame, g, limitGroupName(g, numbered(g)), save && first(g), density, !!onPress && i === groups.length - 1))
+  const drawn = groups.map((g, i) => limitGroupDrawn(el, frame, g, limitGroupName(g, numbered(g)), save && first(g), density, !!onPress && i === groups.length - 1, !!onPress))
   const children: RenderNode[] = []
   drawn.forEach((d, i) => {
     if (i > 0) children.push(rule(el, frame, 'limits-' + groups[i]!.key))

@@ -55,14 +55,16 @@ test('the pane heads one tile per provider and switches what the row shows', asy
   expect(picked).toEqual(['active', 'active'])
 })
 
-test('the pane names near-cap accounts when their total is under 80%, otherwise only the total', async ($, on) => {
+test('the pane warns only about provider totals, separately for each window', async ($, on) => {
   const surfaces = ['terminal', 'desktop'] as const
+  const clear = 'All provider totals are under 80%.'
   const cases = [
-    { id: 'hidden', shares: [100, 16, 16, 7], headline: 'At 80% or more: GPT 1 Weekly 100%' },
-    { id: 'total', shares: [100, 80, 60], headline: 'At 80% or more: GPT Weekly 80%' },
+    { id: 'below', shares: [95, 4, 96, 96], headline: clear },
+    { id: 'total', shares: [100, 80, 60], headline: 'At 80% or more: GPT Weekly 80%, GPT 5-hour 96%' },
   ]
   for (const { id, shares } of cases) {
-    const items = shares.map((percent, account) => gpt(account, percent, 50, account === 0 ? { inUse: true } : {}))
+    const items = shares.map((percent, account) => gpt(account, percent, 50))
+    if (id === 'total') items.push(...[95, 96, 96].map((percent, account) => gpt(account, percent, 4, { kind: 'five_hour', windowMinutes: 300 })))
     for (const surface of surfaces) {
       const frame: Frame = { surface, columns: 100, maxRows: 30, now: NOW, lang: 'en', appearance: 'auto', skin: 'deep' }
       on('ui.render', { component: 'Pane', requestId: id + '-' + surface }, ($, e) => renderLimits($.ui.resolve(e), frame, { items }, { close: () => {} }))
@@ -72,8 +74,7 @@ test('the pane names near-cap accounts when their total is under 80%, otherwise 
     for (const surface of surfaces) {
       const ui = await $.ui.mount({ plugin: 'test', surface, component: 'Pane', requestId: id + '-' + surface, props: { title: 'ui', isFocused: true, bodyColumns: 100, placement: 'inline', scroll: { offset: 0, bodyRows: 30 }, view: {} } as never, viewport: { columns: 100, rows: 40 } })
       const texts = (await ui.findAll({ type: 'Text' })).map(text => text.text)
-      expect(texts.filter(text => text?.startsWith('At 80% or more:')), id + ' ' + surface).toEqual([headline])
-      expect(texts, id + ' ' + surface).not.toContain('Every window is under 80%.')
+      expect(texts.filter(text => text === clear || text?.startsWith('At 80% or more:')), id + ' ' + surface).toEqual([headline])
       await ui.unmount()
     }
   }

@@ -1,3 +1,21 @@
+# v1.0 of this fork: account rules and three providers
+
+ClaudeRipple 0.12.92 already pools several Claude, ChatGPT and Google accounts (sign-in, per-conversation
+stickiness, failover on 429/401, pause, "use first", ChatGPT usage cap). This fork adds only what the
+`dsh-multi-account` plugin has and ClaudeRipple lacks.
+
+1. **Account policy** for Claude (`accountPool`) and ChatGPT providers: auto-switch on/off; which account comes
+   next (`order`, `most-remaining`, `reset-soonest`); switch early when the remaining 5h or weekly quota is at
+   or below a percentage, with separate higher limits for new chats. No policy = upstream behaviour, unchanged.
+2. **Dashboard**: those settings in the Claude and ChatGPT provider pages, and Move up / Move down on accounts.
+3. **Providers**: InferHub, Lutheos and Magpie (local gateway) as presets, with model discovery and each model's
+   reasoning levels where the vendor lists them.
+4. **Proof**: tests for every rule, no new failures against the upstream baseline, and the dashboard checked in a
+   browser on an isolated home and port.
+
+Kept from ClaudeRipple on purpose: a conversation stays on its account while that account is usable (prompt
+cache), instead of the plugin's single active account for everything.
+
 # Jev via Command Code v1.0
 1. Select and persist Command Code in the Jev source selector, keeping existing defaults.
 2. Use the connected subscription for effort judging and the existing Jev test without new login, keys or secret copies.
@@ -19,9 +37,8 @@
 
 - Dev badge: the band shows `dev` bottom right only when the router starts from a source checkout with `CLAUDERIPPLE_DEV_BUILD=1`. 79 mod and 9 router tests plus an isolated render passed; the owner approved the look. Not tried on the live install.
 - Also on this branch: a shorter worker title-prefix instruction in `agents.ts` (about 16 input tokens per request) and its offline A/B benchmark, `scripts/ripple-ab-offline.mts`.
-- State: everything is uncommitted on `dev` (from `origin/main` 58ada2d). Nothing installed or pushed. The full suite was not rerun after the badge and tool-profile changes were combined.
+- State: `dev` = `origin/main` 1fd09b3d merged with this work (not pushed, nothing installed). After the merge: typecheck, mod check and the full suite ran; the only failures (proxy-antigravity-agent small/fast slot, retry `allowLongSilences`) also fail on clean `origin/main`. Main's `title-prefix` test was updated for the shorter instruction wording.
 - Live caveats: the tasks were single synthetic tool calls. The final run read quota through the router's normal account endpoint, which can refresh logins in the background; whether it did was not checked. Its report is in a temporary scratchpad and may be cleared.
 
 ## Later
-- Commit `dev` when the owner asks; rerun the full suite first.
 - Verify cache hit rate and end-to-end task quality on representative long sessions before wider rollout. Consider automatic discovery only if the real client and Codex backend can verify recovery of previously eager tools without changing permissions.

@@ -303,7 +303,9 @@ function agentTargets(cfg: Config, log?: AgentLog, accountsFor: AccountsFor = ()
       targets.set(name, { modelId: qualified ? `${providerName}:${model.id}` : model.id, title: shortName(model.name ?? model.id), provider: providerName, suffix: effortSuffix(provider, model.id), legacy });
     }
   }
-  for (const [name, target] of pinnedTargets(cfg, targets, accountsFor, handTaken, log)) targets.set(name, target);
+  // Off: no account resolves, so the sync removes the pinned files it owns like any stale worker.
+  const pinnable: AccountsFor = cfg.cli.accountAgents === false ? () => [] : accountsFor;
+  for (const [name, target] of pinnedTargets(cfg, targets, pinnable, handTaken, log)) targets.set(name, target);
   return targets;
 }
 

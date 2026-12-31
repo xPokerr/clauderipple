@@ -320,6 +320,25 @@ export function setPreferredClaudeAccount(home: string, id: string | null): bool
   });
 }
 
+/**
+ * Swap a stored account with its neighbour in the order accounts are tried. A preferred neighbour is
+ * skipped, since it is tried first wherever it stands. No other field changes; past an end is a no-op.
+ */
+export function moveClaudeAccount(home: string, id: string, direction: "up" | "down"): boolean {
+  return withAccountLock(home, () => {
+    const accounts = readClaudeOAuthAccountsForMutation(home);
+    const index = accounts.findIndex((account) => account.id === id);
+    if (index < 0) return false;
+    const step = direction === "up" ? -1 : 1;
+    let other = index + step;
+    while (accounts[other]?.preferred) other += step;
+    if (!accounts[other]) return true;
+    [accounts[index], accounts[other]] = [accounts[other]!, accounts[index]!];
+    writeClaudeAccountsFile(home, accounts);
+    return true;
+  });
+}
+
 export function removeClaudeAccount(home: string, id: string): boolean {
   return withAccountLock(home, () => {
     const accounts = readClaudeOAuthAccountsForMutation(home);

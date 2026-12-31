@@ -67,23 +67,12 @@ function tilesOf(groups: readonly LimitGroup[], now: number): Tile[] {
   return [...by.values()].map(accounts => ({ name: limitGroupName(accounts[0]!, false), accounts, head: accounts.length > 1 ? totalLimitGroup(accounts, now) : accounts[0]! }))
 }
 
-/** A total under 80% can hide an account at its cap; name that account instead. */
 function nearLine(tiles: readonly Tile[], lang: Lang): { text: string; tone: Tonal } {
   const near: { text: string; tone: Tonal }[] = []
-  for (const { name, head, accounts } of tiles) {
+  for (const { name, head } of tiles) {
     for (const item of head.items) {
       const tone = limitTone(item.percent)
-      const window = windowName(item, head, lang)
-      if (tone !== 'ink') near.push({ text: name + ' ' + window + ' ' + percentOf(item), tone })
-      else if (accounts.length > 1) {
-        const key = limitWindowKey(item)
-        for (const account of accounts) {
-          const own = account.items.find(other => limitWindowKey(other) === key)
-          if (!own) continue
-          const tone = limitTone(own.percent)
-          if (tone !== 'ink') near.push({ text: limitGroupName(account, true) + ' ' + window + ' ' + percentOf(own), tone })
-        }
-      }
+      if (tone !== 'ink') near.push({ text: name + ' ' + windowName(item, head, lang) + ' ' + percentOf(item), tone })
     }
   }
   if (!near.length) return { text: t(lang, 'limits.clear'), tone: 'ink' }

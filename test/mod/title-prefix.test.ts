@@ -61,7 +61,7 @@ test('every prefix the generator writes is stripped, with and without account an
   const shapes = new Set<string>()
   let withAccount = 0, withEffort = 0, withoutEffort = 0
   for (const file of files) {
-    const asked = /Start the Agent description with "([^"]+)"/.exec(file)![1]!
+    const asked = /Agent description prefix "([^"]+)"/.exec(file)![1]!
     const prefix = asked.replace('<level>', 'high')
     shapes.add(asked.replace(/^[^·\s]+/, 'T'))
     if (/^model: [^\s#]+#/m.test(file)) withAccount++
@@ -76,10 +76,10 @@ test('every prefix the generator writes is stripped, with and without account an
   }
   assert.ok(withAccount >= 6 && withEffort >= 6 && withoutEffort >= 6, `shapes covered: ${withAccount}/${withEffort}/${withoutEffort}`)
   // The bare "5.5" form (a Claude model named "Claude Opus 5.5") with its account is among them.
-  assert.ok(files.some(f => /with "5\.5·mambo20211/.test(f)))
-  assert.ok(files.some(f => /with "Luna·Work-account · "/.test(f)), 'ChatGPT worker with no effort levels')
-  assert.ok(files.some(f => /with "Argon·업무-개인·<level> · "/.test(f)))
-  assert.ok(files.some(f => /with "deepseek-v4\.1-flash·<level> · "/.test(f)))
+  assert.ok(files.some(f => /prefix "5\.5·mambo20211/.test(f)))
+  assert.ok(files.some(f => /prefix "Luna·Work-account · "/.test(f)), 'ChatGPT worker with no effort levels')
+  assert.ok(files.some(f => /prefix "Argon·업무-개인·<level> · "/.test(f)))
+  assert.ok(files.some(f => /prefix "deepseek-v4\.1-flash·<level> · "/.test(f)))
   assert.ok(shapes.size >= 4)
 })
 
