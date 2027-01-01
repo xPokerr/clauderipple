@@ -1,4 +1,4 @@
-// The cost detail of a request and of a period's bucket: API-equivalent parts with their shares, the
+// The cost detail of a request: API-equivalent parts with their shares, the
 // net cache saving (negative when caching cost more), the Long price tier, what is said when a
 // breakdown is missing or partial, and the account filter's identities. Evaluated from the source text.
 import { test } from "node:test";
@@ -11,14 +11,13 @@ type Node = { attrs: { text?: string }; children: Node[] };
 type Fns = {
   preciseUsdText: (usd: number) => string;
   requestCost: (record: Record<string, unknown>) => Node | null;
-  bucketCost: (title: string, bucket: unknown) => Node | null;
   accountKeyOf: (record: Record<string, unknown>) => string;
   accountSampleText: (records: Record<string, unknown>[], key: string) => string;
 };
 
 const app = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../ui/app.js"), "utf8");
 const code = app.slice(app.indexOf("function totalInputOf"), app.indexOf("function requestDetail"));
-const fns = new Function("t", "el", "formatNumber", `${code}; return { preciseUsdText, requestCost, bucketCost, accountKeyOf, accountSampleText };`)(
+const fns = new Function("t", "el", "formatNumber", `${code}; return { preciseUsdText, requestCost, accountKeyOf, accountSampleText };`)(
   (key: string, vars: Record<string, unknown> = {}) => key + Object.entries(vars).map(([k, v]) => `|${k}=${v}`).join(""),
   (_: string, attrs = {}, children: unknown[] = []) => ({ attrs, children }),
   String,
@@ -46,14 +45,6 @@ test("missing prices and breakdowns are said, and a request with nothing to pric
   assert.ok(text(fns.requestCost({ usage: { input: 1, cached: 0, output: 1 } })).includes("logs.costDetail.unpriced"));
   assert.ok(text(fns.requestCost({ costUsd: 0.5 })).includes("logs.costDetail.noBreakdown"));
   assert.equal(fns.requestCost({ ok: false }), null);
-});
-
-test("a bucket says how many requests it covers and its Long share", () => {
-  const shown = text(fns.bucketCost("Total", { count: 10, costDetail: { ...detail, requests: 4 }, longContext: { requests: 8, longRequests: 2, inputTokens: 1000, longInputTokens: 750 }, estimatedRequests: 0, unpricedRequests: 1 }));
-  assert.ok(shown.includes("logs.costDetail.coverage|covered=4|count=10"));
-  assert.ok(shown.includes("logs.costDetail.longShare|long=2|eligible=8|percent=25.0|tokenPercent=75.0|count=10"));
-  assert.ok(shown.includes("logs.cost.unpriced|count=1"));
-  assert.equal(fns.bucketCost("Old", { count: 3 }), null);
 });
 
 test("switched current and borrowed logins are separate accounts", () => {
@@ -93,13 +84,11 @@ test("a renamed stored account stays one account", () => {
   assert.equal(fns.accountKeyOf({ ...row, accountLabel: "old" }), fns.accountKeyOf({ ...row, accountLabel: "new" }));
 });
 
-test("the router's exact saving and estimate count are preferred, float noise is no saving, and residual cost shows", () => {
-  const bucket = (costDetail: object) => text(fns.bucketCost("Total", { count: 3, estimatedRequests: 2, costDetail }));
-  const exact = bucket({ ...detail, cacheSavings: 0.5, estimatedCharges: 0 });
+test("the router's exact saving is preferred and float noise is no saving", () => {
+  const shown = (costDetail: object) => text(fns.requestCost({ costUsd: 0.04, costDetail }));
+  const exact = shown({ ...detail, cacheSavings: 0.5, estimatedCharges: 0 });
   assert.ok(exact.includes("\n$0.50") && !exact.includes("≈$"), exact);
-  assert.ok(bucket({ ...detail, cacheSavings: -0.5, estimatedCharges: 1 }).includes("≈−$0.50"));
-  const noise = text(fns.requestCost({ costUsd: 0.3, costDetail: { uncached: 0.1, cacheRead: 0.2, cacheWrite: 0, output: 0, noCache: 0.3 } }));
+  assert.ok(shown({ ...detail, cacheSavings: -0.5, estimatedCharges: 1 }).includes("≈−$0.50"));
+  const noise = shown({ uncached: 0.1, cacheRead: 0.2, cacheWrite: 0, output: 0, noCache: 0.3 });
   assert.ok(noise.includes("\n$0.00"), noise);
-  const residual = bucket({ ...detail, requests: 0 });
-  assert.ok(residual.includes("$0.04") && !residual.includes("logs.costDetail.coverage"), residual);
 });
