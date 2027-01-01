@@ -1435,6 +1435,14 @@ hour survives a restart without an hour being counted twice. An fs error is swal
 from, to}` at hour granularity — buckets whose hour start is in `[from, to)`. Source:
 `usage-history.ts`.
 
+**Diagnosing costs.** The dashboard shows no period breakdown; read it from this admin
+endpoint (port 8791 by default, `?since=<seconds>` also works). `total`, each provider and
+each model carry `costDetail` (USD: `uncached`, `cacheRead`, `cacheWrite`, `output`,
+`noCache`, `cacheSavings`; `requests` is how many it covers, `estimatedCharges` how many are
+estimates) and `longContext` (how many requests and input tokens crossed a Long price
+threshold). `GET /api/requests?n=` carries the same per request. API list-price
+equivalents, never a bill.
+
 **Cost per request (`prices.ts`, 2026-11-09).** Every summary bucket (`total`, `providers[*]`,
 `models[*]`, both the `since=` and `from=&to=` forms) also carries `costUsd` (full precision),
 `unpricedRequests` and `estimatedRequests`. The cost is an **API-price equivalent**: what the

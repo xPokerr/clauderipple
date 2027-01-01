@@ -311,7 +311,7 @@ test("a request that reports no tier has no tier line in its detail", () => {
   assert.ok(!texts(requestDetail(BASE)).includes("Requested tier / Served tier"));
 });
 
-test("each request row names the account that answered in the provider badge", () => {
+test("an account email stays out of the row and is named in the detail", () => {
   const { render } = load();
   const first = { ...BASE, account: "first-account", accountLabel: "first@example.test" };
   const second = { ...BASE, id: "req-2", account: "second-account", accountLabel: "second@example.test" };
@@ -319,20 +319,19 @@ test("each request row names the account that answered in the provider badge", (
   const models = rows[0]!.children.find((cell) => cell.className === "c-model")!.children[0]!;
   // The badge is the vendor's dot, then the name.
   assert.deepEqual(models.children.at(-1)!.children.map((n) => n.className), ["vendor-dot", "provider-badge-name"]);
-  assert.equal(models.children.at(-1)!.children[1]!.textContent, "first@example.test");
-  assert.equal(models.children.at(-1)!.attrs.title, "chatgpt", "the provider is named on hover");
+  assert.equal(models.children.at(-1)!.children[1]!.textContent, "chatgpt");
+  assert.ok(!texts(rows[0]!).some((text) => text.includes("@")), "no email on the row");
   assert.ok(texts(rows[1]!).includes("Account"));
   assert.ok(texts(rows[1]!).includes("first@example.test"));
-  assert.ok(texts(rows[1]!).includes("Provider"), "the detail names the provider the badge no longer shows");
-  assert.ok(texts(rows[2]!).includes("second@example.test"));
+  assert.ok(!texts(rows[2]!).some((text) => text.includes("@")));
   assert.equal(rows[0]!.children.length, 8, "one cell per column, the cost among them");
   assert.equal(rows[1]!.children[0]!.attrs.colspan, "8");
 });
 
-test("a lone account is still named on its row and in its detail; old OAuth records stay unchanged", () => {
+test("a lone account is named in its detail only; old OAuth records stay unchanged", () => {
   const { render, requestDetail } = load();
   const known = { ...BASE, account: "current", accountLabel: "current@example.test" };
-  assert.ok(texts(render([known])[0]!).includes("current@example.test"), "one account in the log is still named, so it is never mistaken for the provider's name");
+  assert.ok(!texts(render([known])[0]!).includes("current@example.test"));
   assert.ok(texts(requestDetail(known)).includes("current@example.test"));
   // A row keeps the credential label it was written with (the router writes one only for a provider that names its keys).
   assert.ok(texts(requestDetail({ ...BASE, credential: "#2" })).includes("#2"));
@@ -341,10 +340,9 @@ test("a lone account is still named on its row and in its detail; old OAuth reco
 });
 
 test("current and stored Claude accounts, even with the same label, are distinct owners", () => {
-  const { render } = load();
+  const { requestDetail } = load();
   const first = { ...BASE, provider: "claude", account: "current", accountLabel: "same@example.test" };
-  const second = { ...first, id: "req-2", account: "stored-account" };
-  assert.ok(texts(render([first, second])[0]!).includes("same@example.test"));
+  assert.ok(texts(requestDetail({ ...first, account: "stored-account" })).includes("same@example.test"));
 });
 
 test("a current-login row names the login only by the email it snapshotted", () => {
@@ -355,7 +353,7 @@ test("a current-login row names the login only by the email it snapshotted", () 
   assert.ok(!texts(badge).some((text) => text.includes("@")), "today's login is not named on an old row");
   assert.ok(texts(requestDetail(old)).includes("Current login"));
   const snapped = { ...old, id: "req-2", accountLabel: "was@example.test" };
-  assert.ok(texts(render([snapped])[0]!).includes("was@example.test"));
+  assert.ok(texts(requestDetail(snapped)).includes("was@example.test"));
 });
 
 test("API-key pools show their existing credential labels without adding an account id", () => {
