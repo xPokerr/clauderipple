@@ -20,7 +20,7 @@ cache), instead of the plugin's single active account for everything.
 
 ## Now
 - Track API-equivalent input, cache reads and writes, and output for each observed request. Price each request before summing; use reported write durations and mark a fallback as estimated.
-- Show the breakdown, no-cache comparison, and price-tier counts and warnings in Logs. Keep provider quota and actual subscription charges separate from API equivalents.
+- Show per-request detail and price-tier warnings in Logs; the period breakdown stays in the admin API for diagnosis, not on screen. Keep provider quota and actual subscription charges separate from API equivalents.
 - Keep existing request and hourly JSONL readable without fabricating breakdowns for already-aggregated history. Ship shared code for main and dev; do not change the live install.
 
 ## Progress

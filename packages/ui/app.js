@@ -8141,38 +8141,6 @@ function requestCost(record) {
     ...notes.map((line) => el("p", { class: "cost-line", text: line })),
   ].filter(Boolean));
 }
-/** One bucket's breakdown and Long-tier share, with how many of its requests each one covers. */
-function bucketCost(title, bucket) {
-  // Residual agent-turn data alone counts no request yet costs real money.
-  const held = bucket && hasCostDetail(bucket.costDetail) ? bucket.costDetail : null;
-  const detail = held && (held.requests > 0 || held.uncached + held.cacheRead + held.cacheWrite + held.output > 0) ? held : null;
-  const long = bucket && bucket.longContext && bucket.longContext.requests > 0 ? bucket.longContext : null;
-  if (!detail && !long) return null;
-  const share = (part, whole) => (whole > 0 ? part / whole * 100 : 0).toFixed(1);
-  const lines = [];
-  if (!detail) lines.push(t("logs.costDetail.none"));
-  else if (detail.requests > 0 && detail.requests < bucket.count) lines.push(t("logs.costDetail.coverage", { covered: formatNumber(detail.requests), count: formatNumber(bucket.count) }));
-  if (bucket.estimatedRequests > 0) lines.push(t("logs.cost.estimated", { count: formatNumber(bucket.estimatedRequests) }));
-  if (bucket.unpricedRequests > 0) lines.push(t("logs.cost.unpriced", { count: formatNumber(bucket.unpricedRequests) }));
-  if (long) lines.push(t("logs.costDetail.longShare", { long: formatNumber(long.longRequests), eligible: formatNumber(long.requests), percent: share(long.longRequests, long.requests), tokenPercent: share(long.longInputTokens, long.inputTokens), count: formatNumber(bucket.count) }), t("logs.costDetail.thresholdNote"));
-  return el("section", { class: "cost-bucket" }, [
-    el("h3", { text: title }),
-    detail ? el("div", { class: "request-detail-grid" }, costPartCells(detail, bucket.estimatedRequests > 0)) : null,
-    ...lines.map((line) => el("p", { class: "cost-line", text: line })),
-  ].filter(Boolean));
-}
-/** The disclosure under the summary: the total's breakdown, then each model's. Its open state is the browser's. */
-function renderCostDetail(summary) {
-  const total = summary && (requestProvider ? (summary.providers || {})[requestProvider] : summary.total);
-  const models = ((summary && summary.models) || []).filter((entry) => !requestProvider || entry.provider === requestProvider);
-  const blocks = [
-    bucketCost(t("logs.costDetail.total"), total),
-    ...models.map((entry) => bucketCost(`${entry.model} · ${providerDisplayName(entry.provider)}`, entry)),
-  ].filter(Boolean);
-  // A router that prices requests but has no breakdown (older data) says so; one that sends no cost shows nothing.
-  $("#logs-cost-detail").hidden = !blocks.length && !(total && Number.isFinite(total.costUsd) && total.count > 0);
-  $("#logs-cost-detail-body").replaceChildren(el("p", { class: "cost-line", text: t(blocks.length ? "logs.costDetail.basis" : "logs.costDetail.none") }), ...blocks);
-}
 function requestDetail(record) {
   const purpose = purposeTag(record.purpose);
   const details = [
@@ -8194,19 +8162,19 @@ function requestDetail(record) {
   return el("tr", { class: "request-detail" }, [el("td", { colspan: "8" }, [el("div", { class: "request-detail-grid" }, cells), cost].filter(Boolean))]);
 }
 function requestRow(record, onClick, expanded = false) {
+  const account = requestAccount(record);
+  const label = account.includes("@") ? "" : account;
   const row = el("tr", { class: "request-row", title: record.note || "", onclick: onClick });
   // The requested name's `@effort` is the agent file's default, not what was sent: a marker can
   // override it, and `gpt-6-sol@medium` beside an effort of high read as a contradiction
   // (2026-09-23). The effort column is the sent value, so the source is shown without it.
   const source = record.source ? record.source.replace(/@[^@]*$/, "") : "";
-  const account = requestAccount(record);
   const model = el("div", { class: "request-models" }, [
     el("span", { class: "model", text: record.target }),
     source && source !== record.target ? el("span", { class: "small", text: `(${source})` }) : null,
     purposeTag(record.purpose),
-    // The account says more than the provider's name, which the dot's hue already carries: the
-    // badge names the provider on hover and in the detail.
-    providerBadge(record.provider, account || providerDisplayName(record.provider), account ? providerDisplayName(record.provider) : undefined),
+    // An email stays out of the row (the detail and the account filter name it); a label the person gave stays.
+    providerBadge(record.provider, label || providerDisplayName(record.provider), label ? providerDisplayName(record.provider) : undefined),
     // The requested tier, not the served one: the ChatGPT sign-in answers `default` to a Fast request (#54).
     record.requestedTier === "priority" ? el("span", { class: "fast-tag", text: "FAST", title: t("logs.fastHelp") }) : null,
     // Words, not a hover: the row's detail says what the threshold is.
@@ -8220,9 +8188,6 @@ function requestRow(record, onClick, expanded = false) {
   const input = record.usage
     ? el("span", { class: "token-cell", text: formatNumber(totalInput) }, [
       el("span", { class: "cache-pill", text: t("logs.cacheHit", { percent: Math.round(record.usage.cached / Math.max(1, totalInput) * 100) }) }),
-      // Only Anthropic reports what a turn wrote to its cache; the translated providers cache on
-      // their own and report reads alone, so their rows carry no write pill (2026-11-11).
-      record.usage.cacheWrite > 0 ? el("span", { class: "cache-pill cache-write", text: `${t("logs.detail.cacheWrite")} ${formatNumber(record.usage.cacheWrite)}` }) : null,
     ].filter(Boolean))
     : el("span", { class: "no-usage", text: t("common.notAvailable") }, [el("span", { class: "cache-pill", "aria-hidden": "true" })]);
   const status = record.resent
@@ -8363,11 +8328,9 @@ function paintUsage() {
   if (figures) {
     renderSummary(lastSummary);
     renderModelUsage(lastSummary);
-    renderCostDetail(lastSummary);
   } else if (failed) {
     summary.replaceChildren();
     $("#logs-cost-note").hidden = true;
-    $("#logs-cost-detail").hidden = true;
     tbody.replaceChildren();
     card.hidden = true;
     $("#models-empty").hidden = true;
@@ -8375,7 +8338,6 @@ function paintUsage() {
     summary.classList.remove("with-cost");
     summary.replaceChildren(...skeletonChips());
     $("#logs-cost-note").hidden = true;
-    $("#logs-cost-detail").hidden = true;
     tbody.replaceChildren(...skeletonRows(6, 3));
     card.hidden = false;
     $("#models-empty").hidden = true;
