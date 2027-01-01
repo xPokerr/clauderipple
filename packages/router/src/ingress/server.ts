@@ -119,7 +119,7 @@ export type IngressStats = {
   lastMessageEndedAt?: number;
 };
 
-type Outcome = { status: number; bytes: number; account?: string; borrowedLabel?: string; usage?: RequestUsage; stopReason?: string; note?: string };
+type Outcome = { status: number; bytes: number; account?: string; borrowedLabel?: string; usage?: RequestUsage; servedTier?: string; stopReason?: string; note?: string };
 
 function openAiError(message: string, type = "invalid_request_error", code: string | null = null): Json {
   return { error: { message, type, param: null, code } };
@@ -167,10 +167,6 @@ function httpStatusError(status: number, body: string): { status: number; error:
   const mapped = status === 401 || status === 403 ? 401 : status === 429 ? 429 : status >= 500 ? 502 : 400;
   const type = mapped === 401 ? "authentication_error" : mapped === 429 ? "rate_limit_error" : mapped === 502 ? "api_error" : "invalid_request_error";
   return { status: mapped, error: openAiError(message, type) };
-}
-
-function usage(mapper: ResponsesEventMapper): RequestUsage {
-  return { input: mapper.usage.input_tokens - mapper.usage.input_tokens_details.cached_tokens, cached: mapper.usage.input_tokens_details.cached_tokens, output: mapper.usage.output_tokens };
 }
 
 /** The HTTP status an upstream error of this Anthropic error type is answered with (as `httpStatusError` maps a real status). */
@@ -342,6 +338,7 @@ export class OpenAiIngress {
         const borrowedLabel = extra.borrowedLabel ?? (account === served.account ? served.borrowedLabel : undefined);
         if (borrowedLabel) entry.borrowedLabel = borrowedLabel;
         if (extra.usage) entry.usage = extra.usage;
+        if (extra.servedTier) entry.servedTier = extra.servedTier;
         if (extra.stopReason) entry.stopReason = extra.stopReason;
         if (extra.note) entry.note = extra.note;
         this.rows.write((row) => this.deps.requests.add(row), entry, account === served.account ? served.watch : undefined);
@@ -352,7 +349,7 @@ export class OpenAiIngress {
     let terminal: Outcome | null = null;
     res.once("close", () => {
       if (completed || res.writableEnded) return;
-      if (terminal) finish(terminal.status, terminal.bytes, { ...(terminal.account ? { account: terminal.account } : {}), ...(terminal.borrowedLabel ? { borrowedLabel: terminal.borrowedLabel } : {}), ...(terminal.usage ? { usage: terminal.usage } : {}), ...(terminal.stopReason ? { stopReason: terminal.stopReason } : {}), note: `${terminal.note ?? ""}; client closed after completion`.replace(/^; /, "") });
+      if (terminal) finish(terminal.status, terminal.bytes, { ...(terminal.account ? { account: terminal.account } : {}), ...(terminal.borrowedLabel ? { borrowedLabel: terminal.borrowedLabel } : {}), ...(terminal.usage ? { usage: terminal.usage } : {}), ...(terminal.servedTier ? { servedTier: terminal.servedTier } : {}), ...(terminal.stopReason ? { stopReason: terminal.stopReason } : {}), note: `${terminal.note ?? ""}; client closed after completion`.replace(/^; /, "") });
       else finish(499, 0, { note: "client closed" });
     });
 
@@ -434,9 +431,9 @@ export class OpenAiIngress {
         const outcome = await adapter.passthrough(req, res, path.slice("/v1".length), payload, codexConversation(req, body), {
           bodyEncoded: !renamed,
           onAccount: (ownerId, borrowedLabel) => { served.account = ownerId; served.borrowedLabel = borrowedLabel; },
-          onCompleted: (done) => { terminal = { status: done.status, bytes: done.bytes, ...(done.account ? { account: done.account } : {}), ...(done.borrowedLabel ? { borrowedLabel: done.borrowedLabel } : {}), ...(done.usage ? { usage: done.usage } : {}), ...(done.note ? { note: done.note } : {}) }; },
+          onCompleted: (done) => { terminal = { status: done.status, bytes: done.bytes, ...(done.account ? { account: done.account } : {}), ...(done.borrowedLabel ? { borrowedLabel: done.borrowedLabel } : {}), ...(done.usage ? { usage: done.usage } : {}), ...(done.servedTier ? { servedTier: done.servedTier } : {}), ...(done.note ? { note: done.note } : {}) }; },
         });
-        finish(outcome.status, outcome.bytes, { ...(outcome.account ? { account: outcome.account } : {}), ...(outcome.borrowedLabel ? { borrowedLabel: outcome.borrowedLabel } : {}), ...(outcome.usage ? { usage: outcome.usage } : {}), ...(outcome.note ? { note: outcome.note } : {}) });
+        finish(outcome.status, outcome.bytes, { ...(outcome.account ? { account: outcome.account } : {}), ...(outcome.borrowedLabel ? { borrowedLabel: outcome.borrowedLabel } : {}), ...(outcome.usage ? { usage: outcome.usage } : {}), ...(outcome.servedTier ? { servedTier: outcome.servedTier } : {}), ...(outcome.note ? { note: outcome.note } : {}) });
         return;
       }
       if (path === "/v1/responses/compact") {
@@ -611,12 +608,13 @@ export class OpenAiIngress {
       const status = upstreamErrorStatus(failure.type);
       this.deps.log.warn(`OPENAI ingress upstream error (${model}): ${failure.type}: ${message.slice(0, 400)}`);
       const note = `upstream error ${failure.type}`;
+      const usage = mapper.requestUsage ? { usage: { ...mapper.requestUsage, partial: true as const } } : {};
       if (res.headersSent) {
         // The stream is open: the encoder has already sent the error event/chunk; end it here.
         res.end();
-        return { status, bytes, ...account, note };
+        return { status, bytes, ...account, ...usage, note };
       }
-      return { status, bytes: sendJson(res, status, openAiError(message, status === 429 ? "rate_limit_error" : status === 401 ? "authentication_error" : status === 400 ? "invalid_request_error" : "api_error")), ...account, note };
+      return { status, bytes: sendJson(res, status, openAiError(message, status === 429 ? "rate_limit_error" : status === 401 ? "authentication_error" : status === 400 ? "invalid_request_error" : "api_error")), ...account, ...usage, note };
     };
     if (/^text\/event-stream\b/i.test(contentType(new Headers(response.headers as Record<string, string>)) ?? "")) {
       if (stream) openStream();
@@ -635,7 +633,7 @@ export class OpenAiIngress {
               }
               if (stream && mapped.some((e) => e.type === "response.completed" || e.type === "response.incomplete")) {
                 if (chat) send("data: [DONE]\n\n");
-                onTerminal?.({ status: 200, bytes, ...account, usage: usage(mapper), stopReason: stopReasonOf(mapper) });
+                onTerminal?.({ status: 200, bytes, ...account, ...(mapper.requestUsage ? { usage: mapper.requestUsage } : {}), stopReason: stopReasonOf(mapper) });
               }
             }
           } catch (error) {
@@ -672,6 +670,6 @@ export class OpenAiIngress {
       const result = chat ? responsesToChatCompletion(mapper) : mapper.response("completed");
       bytes = sendJson(res, 200, result);
     }
-    return { status: 200, bytes, ...account, usage: usage(mapper), stopReason: stopReasonOf(mapper) };
+    return { status: 200, bytes, ...account, ...(mapper.requestUsage ? { usage: mapper.requestUsage } : {}), stopReason: stopReasonOf(mapper) };
   }
 }

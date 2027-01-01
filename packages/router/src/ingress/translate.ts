@@ -5,6 +5,7 @@
 // ephemeral breakpoint requested by the ingress contract.
 
 import crypto from "node:crypto";
+import { mergeAnthropicUsage, type RequestUsage } from "../requestlog.ts";
 import { ToolTranslation } from "./tools.ts";
 
 // Anthropic requires max_tokens; OpenAI clients (Codex included) usually omit it, and for them omission
@@ -494,11 +495,14 @@ export class ResponsesEventMapper {
 
   private sequenceNumber = 0;
   private anthropicUsage: Json = {};
+  requestUsage: RequestUsage | undefined;
 
   private updateUsage(value: unknown): void {
     // Usage events carry cumulative counters, but may omit unchanged fields. Keep the three
     // input categories separate until conversion; an explicit zero replaces the previous value.
-    this.anthropicUsage = { ...this.anthropicUsage, ...(object(value) ?? {}) };
+    const fields = object(value) ?? {};
+    this.requestUsage = mergeAnthropicUsage(this.requestUsage, fields);
+    this.anthropicUsage = { ...this.anthropicUsage, ...fields };
     this.usage = usageFromAnthropic(this.anthropicUsage);
   }
 

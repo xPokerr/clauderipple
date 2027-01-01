@@ -172,6 +172,30 @@ test("adapter streams chat completions, carries bearer auth, usage and tool call
   assert.match(response.text, /"cache_read_input_tokens":30/);
 });
 
+test("only the actual OpenAI Responses origin supplies OpenAI TTL telemetry", async (t) => {
+  const body = sse([{ type: "response.incomplete", response: { service_tier: "flex", incomplete_details: { reason: "max_output_tokens" }, usage: {
+    input_tokens: 40, output_tokens: 5, input_tokens_details: { cached_tokens: 30, cache_write_tokens: 4, cache_write_tokens_details: { ttl_30m_tokens: 4, ttl_12h_tokens: 0 } },
+  } } }]);
+  let responseUrl = "https://api.openai.com/v1/responses";
+  t.mock.method(globalThis, "fetch", (url: string) => {
+    assert.equal(url, "https://api.openai.com/v1/responses");
+    const response = new Response(body, { headers: { "content-type": "text/event-stream" } });
+    Object.defineProperty(response, "url", { value: responseUrl });
+    return Promise.resolve(response);
+  });
+  adapter = new OpenAiCompatibleAdapter("api", { type: "openai-compatible", url: "https://api.openai.com/v1", preset: "openai", wire: "responses" }, log);
+  const wireUsage = { input_tokens: 6, output_tokens: 5, cache_read_input_tokens: 30, cache_creation_input_tokens: 4 };
+  const { text } = await call({ ...request, stream: false });
+  assert.deepEqual(JSON.parse(text).usage, wireUsage);
+  const official = await handled;
+  assert.deepEqual(official.usage, { input: 6, cached: 30, output: 5, cacheWrite: 4, cacheWriteLong: 0 });
+  assert.equal(official.servedTier, "flex");
+  responseUrl = "https://api.openai.com.example.test/v1/responses";
+  const redirected = await call({ ...request, stream: false });
+  assert.deepEqual(JSON.parse(redirected.text).usage, wireUsage);
+  assert.deepEqual((await handled).usage, { input: 6, cached: 30, output: 5, cacheWrite: 4 });
+});
+
 test("adapter uses a model-level effort capability before its provider default", async () => {
   mode = "chat";
   configuredEffort = "high";

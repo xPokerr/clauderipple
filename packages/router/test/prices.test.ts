@@ -72,18 +72,19 @@ test("an official cache-read price is used for the model it names; its cache wri
 });
 
 test("GPT-6.2 Astra and Sol carry OpenAI's tiered cached-input price, switching above 272K input tokens", () => {
-  setAaPriceDataset(aa([{ base: "gpt-6-2-astra", priceIn: 8, priceOut: 40 }, { base: "gpt-6-2-sol", priceIn: 2, priceOut: 10 }]));
+  // Published rows work offline and ignore obsolete AA prices.
+  setAaPriceDataset(aa([{ base: "gpt-6-2-sol", priceIn: 100, priceOut: 200 }]));
   // Short context (≤ 272K input tokens): $0.40 Astra, $0.10 Sol.
-  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-astra@max", 10), { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 8, cacheReadOfficial: true, cacheWriteOfficial: false });
-  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-astra", 272_000), { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 8, cacheReadOfficial: true, cacheWriteOfficial: false });
-  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-sol", 10), { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2, cacheReadOfficial: true, cacheWriteOfficial: false });
-  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-sol", 272_000), { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2, cacheReadOfficial: true, cacheWriteOfficial: false });
+  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-astra@max", 10), { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10, cacheReadOfficial: true, cacheWriteOfficial: false });
+  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-astra", 272_000), { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10, cacheReadOfficial: true, cacheWriteOfficial: false });
+  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-sol", 10), { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheReadOfficial: true, cacheWriteOfficial: false });
+  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-sol", 272_000), { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheReadOfficial: true, cacheWriteOfficial: false });
 
   // Long context (> 272K input tokens): OpenAI's long-context input, cached input and output rates.
-  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-astra", 272_001), { input: 16, output: 60, cacheRead: 0.8, cacheWrite: 16, cacheReadOfficial: true, cacheWriteOfficial: false });
-  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-astra", 300_000), { input: 16, output: 60, cacheRead: 0.8, cacheWrite: 16, cacheReadOfficial: true, cacheWriteOfficial: false });
-  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-sol", 272_001), { input: 4, output: 15, cacheRead: 0.2, cacheWrite: 4, cacheReadOfficial: true, cacheWriteOfficial: false });
-  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-sol", 300_000), { input: 4, output: 15, cacheRead: 0.2, cacheWrite: 4, cacheReadOfficial: true, cacheWriteOfficial: false });
+  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-astra", 272_001), { input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20, cacheReadOfficial: true, cacheWriteOfficial: false });
+  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-astra", 300_000), { input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20, cacheReadOfficial: true, cacheWriteOfficial: false });
+  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-sol", 272_001), { input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5, cacheReadOfficial: true, cacheWriteOfficial: false });
+  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-sol", 300_000), { input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5, cacheReadOfficial: true, cacheWriteOfficial: false });
 
   // Short vs long-context charge: 10K cached Astra costs $0.004; 300K cached Astra costs $0.24 (not $0.12),
   // 300K cached Sol costs $0.06 (not $0.03), and neither is an estimate unless a cache write happened.
@@ -115,10 +116,10 @@ test("a long-context GPT-6.2 request is charged the long-context input and outpu
 
 test("a GPT-6.2 request served as priority (Fast) is charged the Fast rates, short and long context", () => {
   setAaPriceDataset(aa([{ base: "gpt-6-2-astra", priceIn: 8, priceOut: 40 }, { base: "gpt-6-2-sol", priceIn: 2, priceOut: 10 }]));
-  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-astra", 100_000, "priority"), { input: 16, output: 80, cacheRead: 0.8, cacheWrite: 16, cacheReadOfficial: true, cacheWriteOfficial: false });
-  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-astra", 300_000, "priority"), { input: 32, output: 120, cacheRead: 1.6, cacheWrite: 32, cacheReadOfficial: true, cacheWriteOfficial: false });
-  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-sol", 100_000, "priority"), { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4, cacheReadOfficial: true, cacheWriteOfficial: false });
-  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-sol", 300_000, "priority"), { input: 8, output: 30, cacheRead: 0.4, cacheWrite: 8, cacheReadOfficial: true, cacheWriteOfficial: false });
+  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-astra", 100_000, "priority"), { input: 16, output: 80, cacheRead: 0.8, cacheWrite: 20, cacheReadOfficial: true, cacheWriteOfficial: false });
+  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-astra", 300_000, "priority"), { input: 32, output: 120, cacheRead: 1.6, cacheWrite: 40, cacheReadOfficial: true, cacheWriteOfficial: false });
+  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-sol", 100_000, "priority"), { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, cacheReadOfficial: true, cacheWriteOfficial: false });
+  assert.deepEqual(priceOf("chatgpt-2", "gpt-6.2-sol", 300_000, "priority"), { input: 8, output: 30, cacheRead: 0.4, cacheWrite: 10, cacheReadOfficial: true, cacheWriteOfficial: false });
   // 100K cached Astra: $0.08 in Fast, $0.04 in Standard; a default or absent tier stays Standard.
   assert.ok(Math.abs(chargeOf(priceOf("chatgpt-2", "gpt-6.2-astra", 100_000, "priority")!, { input: 0, cached: 100_000, cacheWrite: 0, output: 0 }).usd - 0.08) < 1e-9);
   assert.equal(priceOf("chatgpt-2", "gpt-6.2-astra", 100_000, "default")?.cacheRead, 0.4);
@@ -279,7 +280,7 @@ test("Astra 6.3 uses published rates even without AA or with stale AA prices", (
       [272_000, "priority", 16, 0.8, 80], [272_001, "priority", 32, 1.6, 120],
     ] as const) {
       assert.deepEqual(priceOf("chatgpt", "gpt-6.3-astra@high", size, served),
-        { input, output, cacheRead, cacheWrite: input, cacheReadOfficial: true, cacheWriteOfficial: false });
+        { input, output, cacheRead, cacheWrite: input * 1.25, cacheReadOfficial: true, cacheWriteOfficial: false });
     }
   }
 });

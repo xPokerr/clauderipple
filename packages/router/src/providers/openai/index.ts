@@ -16,7 +16,7 @@ import { StartInputs } from "../start-input.ts";
 import { estimateTokens, formatSse, OpenAiStreamMapper, toOpenAiRequest, type AnthropicEvent, type ChatRequest, type ResponsesRequest } from "./translate.ts";
 import { refusesReplayedReasoning, requiresThinkingReplay } from "../../reasoning.ts";
 import { PRESETS, presetUserAgent, withDefaultUserAgent } from "../../presets.ts";
-import { conversationKey, serverToolNames, toolNameRestoreMap } from "../chatgpt/translate.ts";
+import { conversationKey, responsesTelemetry, serverToolNames, toolNameRestoreMap } from "../chatgpt/translate.ts";
 import type { AnthropicRequest } from "../chatgpt/translate.ts";
 import { promptAdditions } from "../../identity.ts";
 import type { RequestKind } from "../../routing.ts";
@@ -348,6 +348,9 @@ export class OpenAiCompatibleAdapter {
     let bytes = 0;
     let ping: NodeJS.Timeout | undefined;
     const stops = wire === "responses" ? this.hooks.responsesStopFilter?.(json) : undefined;
+    // Other compatible endpoints need not share OpenAI's usage and TTL semantics.
+    const officialResponses = wire === "responses" && URL.parse(upstream.url)?.origin === "https://api.openai.com";
+    let officialTelemetry: ReturnType<typeof responsesTelemetry> = {};
     // Where text the filter is still holding back belongs, so it can be handed over before anything else.
     let heldFor: { item_id?: unknown; output_index?: unknown } | undefined;
     // The stop sequence the filter matched. Nothing after it is put out, but the stream is read on to
@@ -360,7 +363,9 @@ export class OpenAiCompatibleAdapter {
       if (!stops) return mapper.feed(event, wire);
       if (stopped !== undefined) {
         if (event.type === "response.completed" || event.type === "response.incomplete") {
-          mapper.setUsage((event.response as { usage?: unknown } | undefined)?.usage);
+          const response = event.response as { usage?: unknown; service_tier?: unknown } | undefined;
+          mapper.setUsage(response?.usage);
+          if (typeof response?.service_tier === "string") mapper.servedTier = response.service_tier;
           return mapper.finish(stopped);
         }
         // The answer up to the stop is whole; a failure after it does not undo it.
@@ -398,6 +403,9 @@ export class OpenAiCompatibleAdapter {
         const { done, value } = await reader.read();
         if (done) break;
         for (const event of parser.feed(decoder.decode(value, { stream: true }))) {
+          if (officialResponses && (event.type === "response.completed" || event.type === "response.incomplete" || event.type === "response.failed")) {
+            officialTelemetry = responsesTelemetry(event.response);
+          }
           const output = feed(event);
           this.startInputs.note(key, mapper.usage);
           if (wantStream) for (const anthropic of output) bytes += write(res, formatSse(anthropic));
@@ -434,10 +442,12 @@ export class OpenAiCompatibleAdapter {
       try { await reader.cancel(); } catch { /* already closed */ }
     }
 
-    if (controller.signal.aborted) {
-      const usage = mapper.usage;
-      return { status: 0, bytes, note: "client closed", usage: { input: usage.input_tokens, cached: usage.cache_read_input_tokens, ...(usage.cache_creation_input_tokens > 0 ? { cacheWrite: usage.cache_creation_input_tokens } : {}), output: usage.output_tokens } };
-    }
+    const usage = mapper.usage;
+    const telemetry = officialResponses ? officialTelemetry : {
+      usage: { input: usage.input_tokens, cached: usage.cache_read_input_tokens, ...(usage.cache_creation_input_tokens > 0 ? { cacheWrite: usage.cache_creation_input_tokens } : {}), output: usage.output_tokens },
+      ...(mapper.servedTier !== undefined ? { servedTier: mapper.servedTier } : {}),
+    };
+    if (controller.signal.aborted) return { status: 0, bytes, note: "client closed", ...telemetry };
 
     const failure = mapper.failure;
     const failedStatus = failureStatus(failure);
@@ -451,7 +461,6 @@ export class OpenAiCompatibleAdapter {
     } else if (!res.writableEnded) {
       res.end();
     }
-    const usage = mapper.usage;
     return {
       // A stream has already sent 200; the record still says the turn failed.
       status: failure ? failedStatus : 200,
@@ -460,10 +469,9 @@ export class OpenAiCompatibleAdapter {
       note: failure
         ? `${wantStream ? "mid-stream " : ""}${failure.type}: ${failure.message} (in=${usage.input_tokens} cached=${usage.cache_read_input_tokens} out=${usage.output_tokens} replayed=${carried.replayed} reasoning=${mapper.reasoningCount})`
         : `in=${usage.input_tokens} cached=${usage.cache_read_input_tokens} out=${usage.output_tokens} stop=${mapper.stopReason} replayed=${carried.replayed} reasoning=${mapper.reasoningCount}`,
-      usage: { input: usage.input_tokens, cached: usage.cache_read_input_tokens, ...(usage.cache_creation_input_tokens > 0 ? { cacheWrite: usage.cache_creation_input_tokens } : {}), output: usage.output_tokens },
+      ...telemetry,
       stopReason: mapper.stopReason,
       ...(wantStream || !failure ? { messageId: mapper.messageId } : {}),
-      ...(mapper.servedTier !== undefined ? { servedTier: mapper.servedTier } : {}),
     };
   }
 }

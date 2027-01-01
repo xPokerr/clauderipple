@@ -29,8 +29,9 @@ const behaviour = new Map<string, { status: number; headers?: Record<string, str
 const held: http.ServerResponse[] = [];
 const answer = [
   `event: response.created\ndata: ${JSON.stringify({ type: "response.created", response: { id: "r1" } })}\n\n`,
-  `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: { id: "r1", usage: { input_tokens: 120, input_tokens_details: { cached_tokens: 100 }, output_tokens: 5 } } })}\n\n`,
+  `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: { id: "r1", service_tier: "priority", usage: { input_tokens: 120, input_tokens_details: { cached_tokens: 100, cache_write_tokens: 10, cache_write_tokens_details: { ttl_30m_tokens: 6, ttl_12h_tokens: 4 } }, output_tokens: 5 } } })}\n\n`,
 ].join("");
+const compactAnswer = JSON.stringify({ service_tier: "default", usage: { input_tokens: 120, input_tokens_details: { cached_tokens: 100 }, output_tokens: 5 } });
 let issued = 0;
 
 const backend = http.createServer((req, res) => {
@@ -52,6 +53,10 @@ const backend = http.createServer((req, res) => {
     }
     if ((req.url ?? "").startsWith("/codex/models")) {
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ models: [{ slug: "gpt-6-sol" }] }));
+      return;
+    }
+    if (req.url === "/codex/responses/compact") {
+      res.writeHead(200, { "content-type": "application/json" }).end(compactAnswer);
       return;
     }
     issued += 1;
@@ -113,7 +118,8 @@ test("a GPT turn from Codex goes out unchanged on a pool account, and comes back
   assert.equal(res.headers["x-codex-primary-used-percent"], "7");
   assert.equal(res.headers["set-cookie"], undefined, "only protocol headers are relayed");
   const record = requests.list(1)[0]!;
-  assert.deepEqual(record.usage, { input: 20, cached: 100, output: 5 });
+  assert.deepEqual(record.usage, { input: 10, cached: 100, cacheWrite: 10, cacheWriteLong: 4, output: 5 });
+  assert.equal(record.servedTier, "priority");
   assert.equal(record.account, firstAccount.id);
 });
 
@@ -201,7 +207,11 @@ test("remote compaction and Codex's catalogue refresh take the same route", asyn
   adapter = new ChatGptAdapter("chatgpt", config.providers.chatgpt as never, home, log, new CredentialPool());
   const compact = await codexCall("/v1/responses/compact", { model: "gpt-6-sol", input: [] });
   assert.equal(compact.status, 200);
+  assert.equal(compact.text, compactAnswer);
   assert.equal(hits.at(-1)!.path, "/codex/responses/compact");
+  const row = requests.list(1)[0]!;
+  assert.deepEqual(row.usage, { input: 20, cached: 100, output: 5 });
+  assert.equal(row.servedTier, "default");
   const models = await codexCall("/v1/models?client_version=0.160.0", undefined);
   assert.equal(models.status, 200);
   assert.equal(hits.at(-1)!.path, "/codex/models?client_version=0.160.0");
