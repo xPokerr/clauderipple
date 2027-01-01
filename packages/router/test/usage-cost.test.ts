@@ -49,7 +49,7 @@ test("each request is priced when it is added, and the cost survives a restart",
     const file = path.join(dir, "requests.jsonl");
     const log = new RequestLog(file);
     // Haiku: 1,000 x 0.10 + 2,000 x 0.01 + 500 x 0.125 + 300 x 0.50 = 332.5 per MTok.
-    log.add(record("a", "2026-10-20T10:05:00.000Z", { usage: usage(1_000, 2_000, 300, 500) }));
+    log.add(record("a", "2026-10-20T10:05:00.000Z", { usage: { ...usage(1_000, 2_000, 300, 500), cacheWriteLong: 0 } }));
     // A model neither the Claude table nor AA knows: it has tokens, so it is unpriced.
     log.add(record("b", "2026-10-20T10:10:00.000Z", { provider: "chatgpt", target: "mystery-model", usage: usage(10, 0, 5) }));
     // count_tokens costs nothing and is not unpriced, even though it names a model.
@@ -75,7 +75,7 @@ test("the in-memory summary and the hourly usage carry the same cost fields, in 
   withDir((dir) => {
     setAaPriceDataset(aa([{ base: "gpt-5-5", priceIn: 5, priceOut: 30 }]));
     const log = new RequestLog(path.join(dir, "requests.jsonl"));
-    log.add(record("a", "2026-10-20T10:05:00.000Z", { usage: usage(1_000, 2_000, 300, 500) }));
+    log.add(record("a", "2026-10-20T10:05:00.000Z", { usage: { ...usage(1_000, 2_000, 300, 500), cacheWriteLong: 0 } }));
     log.add(record("b", "2026-10-20T10:10:00.000Z", { provider: "chatgpt", target: "mystery-model", usage: usage(10, 0, 5) }));
 
     const fields: (keyof SummaryBucket)[] = ["costUsd", "unpricedRequests", "estimatedRequests"];
@@ -142,15 +142,7 @@ test("an hour priced from an estimated cache rate is repriced once the table has
     fs.writeFileSync(path.join(dir, "usage-hourly.jsonl"), [astraStored, solStored].map((line) => JSON.stringify(line)).join("\n") + "\n");
     const log = new RequestLog(path.join(dir, "requests.jsonl"));
 
-    // Read before the AA dataset loads: stored totals are kept (and not pinned in rangeCache).
-    const before = log.usage(FROM, TO);
-    near(before.models.find((m) => m.model === "gpt-6.2-astra")!.costUsd, 0.092);
-    near(before.models.find((m) => m.model === "gpt-6.2-sol@high")!.costUsd, 0.023);
-    assert.equal(before.total.estimatedRequests, 3);
-
-    // Once the AA dataset loads, the same RequestLog reprices both at the base tier while keeping
-    // the stored estimated counts (aggregate buckets cannot separate >272K long-context turns or old dataset rates).
-    setAaPriceDataset(aa([{ base: "gpt-6-2-astra", priceIn: 8, priceOut: 40 }, { base: "gpt-6-2-sol", priceIn: 2, priceOut: 10 }]));
+    // The bundled rate permits correcting the cache-read estimate even when AA is offline.
     const after = log.usage(FROM, TO);
     const astra = after.models.find((m) => m.model === "gpt-6.2-astra")!;
     const sol = after.models.find((m) => m.model === "gpt-6.2-sol@high")!;
@@ -385,7 +377,7 @@ test("a request is estimated only when a cache component it used is not official
     // GPT-5.5 with a cache write: its write price is not official, so estimated.
     log.add(record("g2", "2026-10-20T10:03:00.000Z", { provider: "openai", target: "gpt-5.5", usage: usage(1_000, 500, 100, 10) }));
     // Haiku with a cache write: Claude's prices are official, so not estimated.
-    log.add(record("h1", "2026-10-20T10:04:00.000Z", { usage: usage(1_000, 500, 100, 10) }));
+    log.add(record("h1", "2026-10-20T10:04:00.000Z", { usage: { ...usage(1_000, 500, 100, 10), cacheWriteLong: 0 } }));
 
     const total = log.usage(FROM, TO).total;
     assert.equal(total.count, 5);
@@ -432,5 +424,71 @@ test("unpriced Antigravity hours get Gemini rates without losing the original mo
     near(result.total.costUsd, 0.06);
     assert.equal(result.models[0]!.model, m);
     assert.equal(result.total.unpricedRequests, 0);
+  });
+});
+
+
+test("request snapshots and hourly details retain tiers, duration prices, and historical coverage", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cr-usage-telemetry-"));
+  try {
+    const file = path.join(dir, "requests.jsonl");
+    const hour = FROM / HOUR + 10;
+    const target = "gpt-6.2-sol";
+    const provider = "chatgpt";
+    const old = { h: hour, p: provider, m: target, count: 1, ok: 1, failed: 0, input: 100, cached: 0, cacheWrite: 0, output: 0, ms: 100, cost: 0.001, unpriced: 0, estimated: 0 };
+    fs.writeFileSync(path.join(dir, "usage-hourly.jsonl"), JSON.stringify(old) + "\n");
+    const log = new RequestLog(file);
+    // Open a later hour first; the old hour receives two late requests that must not reprice its old line.
+    log.add(record("next", "2026-10-20T11:05:00Z", { kind: "count_tokens" }));
+    log.add(record("edge", "2026-10-20T10:05:00Z", { target, provider, usage: usage(270_000, 2_000, 1_000) }));
+    log.add(record("long", "2026-10-20T10:06:00Z", { target, provider, usage: { ...usage(1, 270_000, 1_000, 2_000), cacheWriteLong: 1_200 } }));
+    const [long, edge] = log.list(2);
+    assert.deepEqual(edge!.pricingContext, { tier: "short", threshold: 272_000, warning: true });
+    assert.deepEqual(long!.pricingContext, { tier: "long", threshold: 272_000, warning: false });
+    assert.equal(long!.costEstimated, false);
+    assert.deepEqual(long!.costDetail, { uncached: 0.000004, cacheRead: 0.054, cacheWrite: 0.016, output: 0.015, noCache: 1.103004, inputTokens: 272_001, requests: 1, estimatedCharges: 0, cacheSavings: 1.018 });
+    near(long!.costUsd!, 0.085004);
+    const model = log.usage(FROM, TO).models.find(bucket => bucket.model === target)!;
+    near(model.costUsd, 0.636204);
+    assert.equal(model.count, 3);
+    assert.equal(model.costDetail!.requests, 2);
+    assert.deepEqual(model.longContext, { requests: 2, longRequests: 1, inputTokens: 544_001, longInputTokens: 272_001 });
+    await log.flush();
+    const restarted = new RequestLog(file);
+    assert.deepEqual(restarted.list(2), [long, edge]);
+    assert.deepEqual(restarted.usage(FROM, TO), log.usage(FROM, TO));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Haiku retains 5m/1h write rates across the price boundary and marks missing duration as estimated", () => {
+  withDir(dir => {
+    const log = new RequestLog(path.join(dir, "requests.jsonl"));
+    log.add(record("edge", "2026-10-20T10:00:00Z", { usage: usage(0, 98_000, 1, 2_000) }));
+    log.add(record("long", "2026-10-20T10:01:00Z", { usage: { ...usage(1, 98_000, 1, 2_000), cacheWriteLong: 1_000 } }));
+    const [long, edge] = log.list(2);
+    assert.deepEqual(edge!.pricingContext, { tier: "short", threshold: 100_000, warning: true });
+    assert.equal(edge!.costEstimated, true);
+    near(edge!.costDetail!.cacheWrite, 0.00025);
+    assert.deepEqual(long!.pricingContext, { tier: "long", threshold: 100_000, warning: false });
+    assert.equal(long!.costEstimated, false);
+    near(long!.costDetail!.cacheWrite, 0.001625);
+  });
+});
+
+
+test("successful agent envelopes contribute residual cost and tokens, not another covered request", () => {
+  withDir(dir => {
+    const log = new RequestLog(path.join(dir, "requests.jsonl"));
+    const target = "agy-gemini-4-neon";
+    const model = { provider: "agy", target };
+    log.add(record("model-call", "2026-10-20T10:00:00Z", { ...model, usage: usage(100, 100, 5) }));
+    log.add(record("envelope", "2026-10-20T10:01:00Z", { ...model, usage: usage(1, 0, 0), agentCalls: { n: 1, total: usage(100, 100, 5) } }));
+    const total = log.usage(FROM, TO).total;
+    assert.equal(total.count, 1);
+    assert.equal(total.costDetail!.requests, 1);
+    assert.equal(total.costDetail!.inputTokens, 201);
+    near(total.costDetail!.uncached, 0.000303);
   });
 });

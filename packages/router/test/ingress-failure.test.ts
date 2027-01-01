@@ -112,6 +112,8 @@ test("a streamed upstream error reaches a Chat client as an error chunk and the 
   await delay(30);
   assert.equal(requests.list(1)[0]!.ok, false);
   assert.equal(requests.list(1)[0]!.status, 502);
+  assert.deepEqual(requests.list(1)[0]!.usage, { input: 3, cached: 0, output: 0, partial: true });
+  assert.equal(requests.list(1)[0]!.costEstimated, true);
   const responsesStream = await call("/v1/responses", { ...responses, stream: true });
   assert.match(responsesStream.text, /event: error/);
   await delay(30);

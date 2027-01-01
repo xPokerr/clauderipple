@@ -47,7 +47,7 @@ const happy = [
   { type: "response.function_call_arguments.delta", delta: '{"file_path":"a"}', item_id: "fc1" },
   { type: "response.function_call_arguments.done", arguments: '{"file_path":"a"}', item_id: "fc1" },
   { type: "response.output_item.done", item: { type: "function_call", id: "fc1" } },
-  { type: "response.completed", response: { id: "resp_x", usage: { input_tokens: 500, input_tokens_details: { cached_tokens: 450 }, output_tokens: 7 } } },
+  { type: "response.completed", response: { id: "resp_x", service_tier: "default", usage: { input_tokens: 500, input_tokens_details: { cached_tokens: 450, cache_write_tokens: 30, cache_write_tokens_details: { ttl_30m_tokens: 10, ttl_12h_tokens: 20 } }, output_tokens: 7 } } },
 ];
 
 const backend = http.createServer((req, res) => {
@@ -251,7 +251,12 @@ test("streaming: headers, request body, and translated Anthropic SSE", async () 
   assert.deepEqual(events.slice(-2), ["message_delta", "message_stop"]);
   assert.ok(r.text.includes('"text_delta","text":"Hi"'));
   assert.ok(r.text.includes('"partial_json":"{\\"file_path\\":\\"a\\"}"'));
-  assert.ok(r.text.includes('"cache_read_input_tokens":450'));
+  const delta = r.text.split("\n\n").find((frame) => frame.startsWith("event: message_delta\n"))!;
+  assert.deepEqual(JSON.parse(delta.split("\ndata: ")[1]!).usage, { input_tokens: 50, output_tokens: 7, cache_read_input_tokens: 450, cache_creation_input_tokens: 0 });
+  const outcome = await handled;
+  assert.deepEqual(outcome.usage, { input: 20, cached: 450, output: 7, cacheWrite: 30, cacheWriteLong: 20 });
+  assert.equal(outcome.servedTier, "default");
+  assert.equal(outcome.requestedTier, undefined);
   assert.equal(adapter.lastRateLimits?.plan_type, "prolite");
 });
 
@@ -330,10 +335,11 @@ test("non-streaming: assembled message", async () => {
   mode = "stream";
   const r = await call({ ...request, stream: false });
   assert.equal(r.status, 200);
-  const j = JSON.parse(r.text) as { content: { type: string }[]; stop_reason: string; usage: { input_tokens: number } };
+  const j = JSON.parse(r.text) as { content: { type: string }[]; stop_reason: string; usage: unknown };
   assert.deepEqual(j.content.map((c) => c.type), ["text", "tool_use"]);
   assert.equal(j.stop_reason, "tool_use");
-  assert.equal(j.usage.input_tokens, 50);
+  assert.deepEqual(j.usage, { input_tokens: 50, output_tokens: 7, cache_read_input_tokens: 450, cache_creation_input_tokens: 0 });
+  assert.deepEqual((await handled).usage, { input: 20, cached: 450, output: 7, cacheWrite: 30, cacheWriteLong: 20 });
 });
 
 test("count_tokens is answered locally", async () => {

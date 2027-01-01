@@ -68,7 +68,7 @@ test("every string the page markup translates exists in every language", () => {
 // outside this list that still reads as the English sentence is an untranslated paste.
 const FRENCH_SAME_AS_ENGLISH = new Set([
   "brand", "nav.clients", "clients.title", "health.version", "providers.anthropic", "clients.desktop.title", "providers.google",
-  "logs.th.effort", "logs.status.ok", "logs.compaction", "mod.effort.max", "nav.modShort", "mac.net.wifi", "mod.compaction", "mod.effort", "mod.auto", "mod.workers", "mod.haiku", "mod.jev",
+  "logs.th.effort", "logs.status.ok", "logs.compaction", "logs.costDetail.total", "mod.effort.max", "nav.modShort", "mac.net.wifi", "mod.compaction", "mod.effort", "mod.auto", "mod.workers", "mod.haiku", "mod.jev",
   "mod.typesafe", "mod.zen", "mod.cache", "mod.modes", "mod.modeNone", "mod.domain.backend", "phone.notifications",
   "phone.promo.appStoreShort", "phone.promo.googlePlayShort", "conn.routeRipple", "conn.d.cli",
 ]);

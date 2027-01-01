@@ -14,6 +14,7 @@ import crypto from "node:crypto";
 import { deferredToolDefinitions } from "../../compat.ts";
 import { identityLine } from "../../identity.ts";
 import { encodeEnvelope, envelopeFor, isOurSignature, replayableReasoning, type Envelope, type ReplayedReasoning } from "../../reasoning.ts";
+import type { RequestUsage } from "../../requestlog.ts";
 
 // ---- Anthropic side -----------------------------------------------------------------
 
@@ -568,6 +569,42 @@ export type AnthropicUsage = {
   cache_creation_input_tokens: number;
 };
 
+function tokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** The reported OpenAI Responses usage, independent of Claude's wire and context accounting. */
+export function responsesTelemetry(value: unknown): { usage?: RequestUsage; servedTier?: string } {
+  const response = value as { usage?: {
+    input_tokens?: unknown;
+    output_tokens?: unknown;
+    input_tokens_details?: {
+      cached_tokens?: unknown;
+      cache_write_tokens?: unknown;
+      cache_write_tokens_details?: { ttl_30m_tokens?: unknown; ttl_12h_tokens?: unknown };
+    };
+  }; service_tier?: unknown } | undefined;
+  const tier = response?.service_tier;
+  const telemetry: { usage?: RequestUsage; servedTier?: string } = typeof tier === "string" && tier.trim() ? { servedTier: tier } : {};
+  const usage = response?.usage;
+  const total = tokenCount(usage?.input_tokens);
+  const output = tokenCount(usage?.output_tokens);
+  if (total === undefined || output === undefined) return telemetry;
+  const details = usage?.input_tokens_details;
+  const read = tokenCount(details?.cached_tokens);
+  const cached = read !== undefined && read <= total ? read : 0;
+  const write = tokenCount(details?.cache_write_tokens);
+  const cacheWrite = write !== undefined && write <= total - cached ? write : undefined;
+  const short = tokenCount(details?.cache_write_tokens_details?.ttl_30m_tokens);
+  const long = tokenCount(details?.cache_write_tokens_details?.ttl_12h_tokens);
+  telemetry.usage = {
+    input: total - cached - (cacheWrite ?? 0), cached, output,
+    ...(cacheWrite !== undefined ? { cacheWrite } : {}),
+    ...(cacheWrite !== undefined && short !== undefined && long !== undefined && short + long === cacheWrite ? { cacheWriteLong: long } : {}),
+  };
+  return telemetry;
+}
+
 export type AnthropicEvent = { event: string; data: Record<string, unknown> };
 
 type ToolCallBlock = { type: "tool_use"; id: string; name: string; input: unknown; _args?: string; _streamed?: boolean };
@@ -582,7 +619,7 @@ export class StreamMapper {
   private sawToolCall = false;
   private finished = false;
   readonly messageId: string;
-  servedTier: string | undefined;
+  telemetry: ReturnType<typeof responsesTelemetry> = {};
   readonly model: string;
   usage: AnthropicUsage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
   /** Latest `codex.rate_limits` payload, if the backend sent one. */
@@ -866,8 +903,8 @@ export class StreamMapper {
       }
       case "response.completed":
       case "response.incomplete": {
-        const r = ev.response as { service_tier?: unknown; usage?: { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number } }; incomplete_details?: { reason?: string } } | undefined;
-        if (typeof r?.service_tier === "string") this.servedTier = r.service_tier;
+        const r = ev.response as { usage?: { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number } }; incomplete_details?: { reason?: string } } | undefined;
+        this.telemetry = responsesTelemetry(r);
         const u = r?.usage;
         if (u) {
           const cached = u.input_tokens_details?.cached_tokens ?? 0;
@@ -884,6 +921,7 @@ export class StreamMapper {
       }
       case "response.failed": {
         const r = ev.response as { error?: { code?: string; message?: string } } | undefined;
+        this.telemetry = responsesTelemetry(r);
         out.push(...this.fail(r?.error?.message ?? "upstream response failed", r?.error?.code));
         break;
       }

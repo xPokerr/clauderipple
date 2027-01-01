@@ -16,6 +16,19 @@ stickiness, failover on 429/401, pause, "use first", ChatGPT usage cap). This fo
 Kept from ClaudeRipple on purpose: a conversation stays on its account while that account is usable (prompt
 cache), instead of the plugin's single active account for everything.
 
+# Request cost telemetry
+
+## Now
+- Track API-equivalent input, cache reads and writes, and output for each observed request. Price each request before summing; use reported write durations and mark a fallback as estimated.
+- Show the breakdown, no-cache comparison, and price-tier counts and warnings in Logs. Keep provider quota and actual subscription charges separate from API equivalents.
+- Keep existing request and hourly JSONL readable without fabricating breakdowns for already-aggregated history. Ship shared code for main and dev; do not change the live install.
+
+## Progress
+- Verified public rates, cache duration splits, exact tier boundaries, and JSONL restart behavior. Independent review caught coverage and account-identity issues; regression tests cover both fixes. The Logs dashboard was tested in a browser using fake data; account totals cover only loaded recent rows, not provider history.
+
+## Later
+- Do not extrapolate weekly or monthly dollars from quota percentages or infer a promo multiplier: without a reliable provider definition of the quota unit, the projection would mix unlike units.
+
 # Jev via Command Code v1.0
 1. Select and persist Command Code in the Jev source selector, keeping existing defaults.
 2. Use the connected subscription for effort judging and the existing Jev test without new login, keys or secret copies.

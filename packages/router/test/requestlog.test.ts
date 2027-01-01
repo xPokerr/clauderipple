@@ -178,6 +178,16 @@ test("ResponseUsageTap extracts split Anthropic SSE fields without changing forw
   assert.deepEqual(tap.finish(), { usage: { input: 100, cached: 40, cacheWrite: 7, output: 25 }, stopReason: "end_turn" });
 });
 
+test("Anthropic cache write durations survive a partial SSE delta but not an invalid split", () => {
+  const write = { input_tokens: 3, cache_creation_input_tokens: 7, cache_creation: { ephemeral_5m_input_tokens: 2, ephemeral_1h_input_tokens: 5 } };
+  const tap = new ResponseUsageTap("text/event-stream", undefined);
+  tap.feed(Buffer.from(`data: ${JSON.stringify({ type: "message_start", message: { usage: write } })}\n\ndata: ${JSON.stringify({ type: "message_delta", usage: { cache_creation_input_tokens: 7, output_tokens: 2 } })}\n\n`));
+  assert.deepEqual(tap.finish().usage, { input: 3, cached: 0, cacheWrite: 7, cacheWriteLong: 5, output: 2 });
+  const invalid = new ResponseUsageTap("application/json", undefined);
+  invalid.feed(Buffer.from(JSON.stringify({ usage: { ...write, cache_creation_input_tokens: 6 } })));
+  assert.deepEqual(invalid.finish().usage, { input: 3, cached: 0, cacheWrite: 6, output: 0 });
+});
+
 test("ResponseUsageTap skips compressed responses and bounds unbroken input", () => {
   const compressed = new ResponseUsageTap("text/event-stream", "gzip");
   compressed.feed(Buffer.from("event: message_delta\ndata: {}\n\n"));

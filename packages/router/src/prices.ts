@@ -19,7 +19,7 @@ type ClaudePrice = { rate: ClaudeRate; long?: ClaudeRate };
  * 2026-11-10: every model of its main and "Additional models" tables. Opus 5.6 and Sonnet 5.6 were added
  * on 2026-12-23 from their own model pages. `cacheWrite` is the 5-minute write
  * column. Haiku 5.5 costs more above a 100K-token prompt: `long` applies to prompts above
- * LONG_PROMPT_TOKENS (exactly 100K stays on the base rate). Fast mode (Fable 5.2, Opus 5.5, Opus 5,
+ * HAIKU_LONG_THRESHOLD (exactly 100K stays on the base rate). Fast mode (Fable 5.2, Opus 5.5, Opus 5,
  * Opus 4.8) is not priced: no record carries a field that says a request ran in it.
  */
 const CLAUDE_PRICES: Record<string, ClaudePrice> = {
@@ -50,7 +50,8 @@ const CLAUDE_PRICES: Record<string, ClaudePrice> = {
   "claude-sonnet-4": { rate: { input: 3, output: 15, cacheWrite: 3.75, cacheRead: 0.3 } },
   "claude-haiku-4-5": { rate: { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 } },
 };
-const LONG_PROMPT_TOKENS = 100_000;
+const HAIKU_LONG_THRESHOLD = 100_000;
+const GPT_LONG_THRESHOLD = 272_000;
 
 /**
  * One provider page's cache-read price. A tier applies to a prompt of at least `from` tokens; the
@@ -165,23 +166,19 @@ const CACHE_TABLE = new Map(Object.entries(OFFICIAL_CACHE_READ).map(([model, tie
  * OpenAI's full rates for a model whose long-context and Fast prices change input and output as well
  * as the cached read, so a request over the threshold or served in Fast mode is priced at those rates
  * instead of the base ones. A tier applies to a prompt of at least `from` tokens; the first starts at 0.
- * Source: https://developers.openai.com/api/docs/pricing, read 2026-12-07 (GPT-6.2 Astra and Sol; the
- * short context is ≤ 272K input tokens, long context above it). Fast was called Priority.
- *
- * `standard` below the first tier takes its input and output from the AA dataset (as every model does)
- * and only its cached read from here; every other tier takes all three from here, so a request over
- * 272K or served as `priority` is exact rather than an estimate priced at the short Standard rates.
+ * Source: https://developers.openai.com/api/docs/pricing (2027-01-01). Short is at most 272K
+ * input tokens, long is above it. Fast is reported as `priority`. These rates override AA.
  */
 type RateTier = { from: number; input: number; output: number; read: number };
 type OfficialRates = { standard: RateTier[]; fast: RateTier[] };
 const OFFICIAL_RATES: Record<string, OfficialRates> = {
   "gpt-6.2-astra": {
-    standard: [{ from: 0, input: 8, output: 40, read: 0.40 }, { from: 272_001, input: 16, output: 60, read: 0.80 }],
-    fast: [{ from: 0, input: 16, output: 80, read: 0.80 }, { from: 272_001, input: 32, output: 120, read: 1.60 }],
+    standard: [{ from: 0, input: 8, output: 40, read: 0.40 }, { from: GPT_LONG_THRESHOLD + 1, input: 16, output: 60, read: 0.80 }],
+    fast: [{ from: 0, input: 16, output: 80, read: 0.80 }, { from: GPT_LONG_THRESHOLD + 1, input: 32, output: 120, read: 1.60 }],
   },
   "gpt-6.2-sol": {
-    standard: [{ from: 0, input: 2, output: 10, read: 0.10 }, { from: 272_001, input: 4, output: 15, read: 0.20 }],
-    fast: [{ from: 0, input: 4, output: 20, read: 0.20 }, { from: 272_001, input: 8, output: 30, read: 0.40 }],
+    standard: [{ from: 0, input: 2, output: 10, read: 0.10 }, { from: GPT_LONG_THRESHOLD + 1, input: 4, output: 15, read: 0.20 }],
+    fast: [{ from: 0, input: 4, output: 20, read: 0.20 }, { from: GPT_LONG_THRESHOLD + 1, input: 8, output: 30, read: 0.40 }],
   },
 };
 // https://developers.openai.com/api/docs/models/gpt-6.3-astra (2026-12-13): same four tiers as 6.2.
@@ -196,15 +193,15 @@ const GEMINI_4 = new Map<string, Omit<RateTier, "from">>([
 
 const RATES_TABLE = new Map(Object.entries(OFFICIAL_RATES).map(([model, rates]) => [normalizeAaBase(model), rates] as const));
 
-/** The rate tier a request falls in, and whether it is the base one (Standard, short context). */
-function rateTierOf(key: string, promptTokens: number, servedTier: string | undefined): { tier: RateTier; base: boolean } | null {
+/** Standard or Fast rate for the request’s prompt length. */
+function rateTierOf(key: string, promptTokens: number, servedTier: string | undefined): RateTier | undefined {
   const rates = RATES_TABLE.get(key);
-  if (!rates) return null;
+  if (!rates) return;
   const fast = servedTier === "priority";
   const tiers = fast ? rates.fast : rates.standard;
   let tier = tiers[0]!;
   for (const candidate of tiers) if (promptTokens >= candidate.from) tier = candidate;
-  return { tier, base: !fast && tier === tiers[0] };
+  return tier;
 }
 
 /**
@@ -295,7 +292,7 @@ function claudeBase(model: string): string {
 function claudePrice(model: string, promptTokens: number): ModelPrice | null {
   const entry = CLAUDE_PRICES[claudeBase(model)];
   if (!entry) return null;
-  const rate = entry.long && promptTokens > LONG_PROMPT_TOKENS ? entry.long : entry.rate;
+  const rate = entry.long && promptTokens > HAIKU_LONG_THRESHOLD ? entry.long : entry.rate;
   return { input: rate.input, output: rate.output, cacheRead: rate.cacheRead, cacheWrite: rate.cacheWrite, cacheReadOfficial: true, cacheWriteOfficial: true };
 }
 
@@ -321,11 +318,8 @@ const WRITE_BILLED_AS_INPUT = new Set<string>(["kimi-k3", "kimi-k3-1-pro"]);
 /**
  * The USD per MTok price of one request, or null when the model is unpriced.
  *
- * Claude models (provider `anthropic`, or a model id whose base is one of the table's Claude ids) use
- * the official table. Every other model takes input and output from the AA dataset, or from
- * PAGE_PRICES when AA has no record of it. Its cache-read price is the provider's page figure where
- * the table has one (`cacheReadOfficial`), otherwise its input price. Its cache-write price is its
- * input price, official only for a model in WRITE_BILLED_AS_INPUT.
+ * Published full tables take precedence by model id. Other models take input and output from AA,
+ * then PAGE_PRICES. Missing cache rates fall back to input except where a short write rate is known.
  *
  * `servedTier` is the tier a record says served the request. Only a model in OFFICIAL_RATES reads it
  * (`priority`, OpenAI's Fast mode, takes the Fast rates); every other model is priced the same in any
@@ -338,22 +332,13 @@ export function priceOf(provider: string, model: string, promptTokens: number, s
   if (claude) return claude;
   const key = normalizeAaBase(model);
   const official = rateTierOf(key, promptTokens, servedTier);
-  // Complete published prices must work before the first dataset refresh, including offline.
-  const published = key === "gpt-6-3-astra" ? official?.tier : GEMINI_4.get(key.replace(/^agy-/, ""));
+  const published = official ?? GEMINI_4.get(key.replace(/^agy-/, ""));
   if (published) return {
-    input: published.input, output: published.output, cacheRead: published.read, cacheWrite: published.input,
-    cacheReadOfficial: true, cacheWriteOfficial: false,
+    input: published.input, output: published.output, cacheRead: published.read,
+    cacheWrite: published.input * (official ? 1.25 : 1), cacheReadOfficial: true, cacheWriteOfficial: false,
   };
   const listed = aaPrices.get(key) ?? pagePriceOf(key, promptTokens);
   if (!listed) return null;
-  if (official) {
-    const input = official.base ? listed.priceIn : official.tier.input;
-    return {
-      input, output: official.base ? listed.priceOut : official.tier.output,
-      cacheRead: official.tier.read, cacheWrite: input,
-      cacheReadOfficial: true, cacheWriteOfficial: false,
-    };
-  }
   const read = cacheReadOf(model, promptTokens);
   return {
     input: listed.priceIn, output: listed.priceOut,
@@ -362,12 +347,39 @@ export function priceOf(provider: string, model: string, promptTokens: number, s
   };
 }
 
-/**
- * One request's USD cost at a price, and whether it is estimated: true only when a component the
- * request actually uses (cache reads, cache writes) is not official. Counts are tokens, not MTok.
- */
-export function chargeOf(price: ModelPrice, tokens: TokenCounts): { usd: number; estimated: boolean } {
-  const usd = (tokens.input * price.input + tokens.cached * price.cacheRead + tokens.cacheWrite * price.cacheWrite + tokens.output * price.output) / 1_000_000;
-  const estimated = (tokens.cached > 0 && !price.cacheReadOfficial) || (tokens.cacheWrite > 0 && !price.cacheWriteOfficial);
-  return { usd, estimated };
+export type PricingContext = { tier: "short" | "long"; threshold: number; warning: boolean };
+
+export function pricingContextOf(model: string, input: number): PricingContext | undefined {
+  const threshold = CLAUDE_PRICES[claudeBase(model)]?.long ? HAIKU_LONG_THRESHOLD
+    : RATES_TABLE.has(normalizeAaBase(model)) ? GPT_LONG_THRESHOLD : undefined;
+  if (!threshold || input <= 0) return;
+  const tier = input > threshold ? "long" : "short";
+  return { tier, threshold, warning: tier === "short" && input >= (threshold === HAIKU_LONG_THRESHOLD ? 90_000 : 230_000) };
+}
+
+export type CostDetail = {
+  uncached: number; cacheRead: number; cacheWrite: number; output: number; noCache: number;
+  inputTokens: number; requests: number; cacheSavings: number; estimatedCharges: number;
+};
+
+/** USD at the applied tier. The comparison changes only the cache treatment, not the tier or output. */
+export function chargeOf(price: ModelPrice, tokens: TokenCounts, model?: string, writeLong?: number): { usd: number; estimated: boolean; detail: CostDetail } {
+  const { input, cached, cacheWrite, output } = tokens;
+  const longMultiplier = !model ? undefined : CLAUDE_PRICES[claudeBase(model)] ? 2
+    : RATES_TABLE.has(normalizeAaBase(model)) ? 2.5 : undefined;
+  const knownSplit = longMultiplier !== undefined && writeLong !== undefined && Number.isSafeInteger(writeLong) && writeLong >= 0 && writeLong <= cacheWrite;
+  // shortcut: unknown retention uses the short write rate, use the provider's split when it is reported.
+  const write = knownSplit ? (cacheWrite - writeLong) * price.cacheWrite + writeLong * price.input * longMultiplier : cacheWrite * price.cacheWrite;
+  const inputTokens = input + cached + cacheWrite;
+  const estimated = (cached > 0 && !price.cacheReadOfficial)
+    || (cacheWrite > 0 && !knownSplit && (longMultiplier !== undefined || !price.cacheWriteOfficial));
+  const detail = {
+    uncached: input * price.input / 1_000_000, cacheRead: cached * price.cacheRead / 1_000_000,
+    cacheWrite: write / 1_000_000, output: output * price.output / 1_000_000,
+    noCache: (inputTokens * price.input + output * price.output) / 1_000_000, inputTokens, requests: 1,
+    cacheSavings: (cached * (price.input - price.cacheRead) + cacheWrite * price.input - write) / 1_000_000,
+    estimatedCharges: Number(estimated),
+  };
+  const usd = (input * price.input + cached * price.cacheRead + write + output * price.output) / 1_000_000;
+  return { usd, estimated, detail };
 }
