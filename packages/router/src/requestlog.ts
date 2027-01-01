@@ -4,8 +4,8 @@ import zlib from "node:zlib";
 import path from "node:path";
 import type { ThinkingBlock } from "./thinking.ts";
 import { AppendWriter, flushPendingSync } from "./append-writer.ts";
-import { loadAaPricesFrom } from "./prices.ts";
-import { UsageHistory, addConversations, emptyConversations, finishConversations, modelRowOf, recordConversations, addTotals, emptyTotals, finishTotals, recordTotals, sortByVolume, type BucketTotals, type SummaryBucket, type UsageSummary } from "./usage-history.ts";
+import { loadAaPricesFrom, type CostDetail, type PricingContext } from "./prices.ts";
+import { UsageHistory, addConversations, emptyConversations, finishConversations, modelRowOf, recordConversations, requestPricing, validCostDetail, addTotals, emptyTotals, finishTotals, recordTotals, sortByVolume, type BucketTotals, type SummaryBucket, type UsageSummary } from "./usage-history.ts";
 
 const DEFAULT_MAX_BYTES = 20 * 1024 * 1024;
 const MAX_CARRY = 64 * 1024;
@@ -16,10 +16,39 @@ export type RequestUsage = {
   input: number;
   cached: number;
   cacheWrite?: number;
+  /** 1h Anthropic or 12h OpenAI writes; absent if the provider did not give a valid duration split. */
+  cacheWriteLong?: number;
+  /** Upstream failed after reporting some usage, before it could report final totals. */
+  partial?: true;
   output: number;
 };
 
+/** Anthropic streams may repeat the cumulative total without resending the TTL split. */
+export function mergeAnthropicUsage(previous: RequestUsage | undefined, usage: Record<string, unknown>): RequestUsage | undefined {
+  const number = (key: string): number => typeof usage[key] === "number" && Number.isFinite(usage[key]) ? Math.max(0, usage[key] as number) : 0;
+  if (!("input_tokens" in usage || "output_tokens" in usage || "cache_read_input_tokens" in usage || "cache_creation_input_tokens" in usage || "cache_creation" in usage)) return previous;
+  const current = previous ?? { input: 0, cached: 0, output: 0 };
+  const input = "input_tokens" in usage ? number("input_tokens") : current.input;
+  const cached = "cache_read_input_tokens" in usage ? number("cache_read_input_tokens") : current.cached;
+  const cacheWrite = "cache_creation_input_tokens" in usage
+    ? typeof usage.cache_creation_input_tokens === "number" && Number.isFinite(usage.cache_creation_input_tokens) ? number("cache_creation_input_tokens") : undefined
+    : current.cacheWrite;
+  const creation = usage.cache_creation as { ephemeral_5m_input_tokens?: unknown; ephemeral_1h_input_tokens?: unknown } | undefined;
+  const short = creation?.ephemeral_5m_input_tokens;
+  const long = creation?.ephemeral_1h_input_tokens;
+  const validSplit = typeof short === "number" && typeof long === "number" && Number.isSafeInteger(short) && Number.isSafeInteger(long)
+    && short >= 0 && long >= 0 && typeof cacheWrite === "number" && short + long === cacheWrite;
+  const cacheWriteLong = validSplit ? long : !("cache_creation" in usage) && cacheWrite === current.cacheWrite ? current.cacheWriteLong : undefined;
+  const output = "output_tokens" in usage ? number("output_tokens") : current.output;
+  return { input, cached, ...(cacheWrite !== undefined ? { cacheWrite } : {}), ...(cacheWriteLong !== undefined ? { cacheWriteLong } : {}), output };
+}
+
 export type RequestRecord = {
+  /** API list-price equivalent captured at completion, not the subscription charge. */
+  costUsd?: number;
+  costEstimated?: boolean;
+  costDetail?: CostDetail;
+  pricingContext?: PricingContext;
   id: string;
   at: string;
   ms: number;
@@ -156,6 +185,7 @@ export class RequestLog {
   }
 
   add(record: RequestRecord): void {
+    record = { ...record, ...requestPricing(record) };
     this.history.add(record);
     this.records.push(record);
     if (this.records.length > this.max) this.records.splice(0, this.records.length - this.max);
@@ -205,7 +235,8 @@ export class RequestLog {
       const row = modelRowOf(record);
       const key = `${record.provider}\u0000${row.purpose ?? ""}\u0000${row.model}`;
       const model = models.get(key) ?? models.set(key, { totals: emptyTotals(), provider: record.provider, model: row.model, ...(row.purpose ? { purpose: row.purpose } : {}) }).get(key)!;
-      for (const bucket of [total, provider, model.totals]) addTotals(bucket, recordTotals(record));
+      const totals = recordTotals(record);
+      for (const bucket of [total, provider, model.totals]) addTotals(bucket, totals);
     }
     const modelsList = [...models.values()].map(({ totals, provider, model, purpose }) => ({ ...finishTotals(totals), provider, model, ...(purpose ? { purpose } : {}) }));
     sortByVolume(modelsList);
@@ -231,7 +262,16 @@ export class RequestLog {
         .flatMap((line) => {
           try {
             const parsed: unknown = JSON.parse(line);
-            return isRecord(parsed) ? [parsed] : [];
+            if (!isRecord(parsed)) return [];
+            const { costUsd, costEstimated, costDetail, pricingContext, ...record } = parsed;
+            if (typeof costUsd === "number" && Number.isFinite(costUsd) && costUsd >= 0 && typeof costEstimated === "boolean" && validCostDetail(costDetail)) {
+              Object.assign(record, { costUsd, costEstimated, costDetail });
+              if (pricingContext && (pricingContext.tier === "short" || pricingContext.tier === "long") &&
+                  Number.isSafeInteger(pricingContext.threshold) && pricingContext.threshold > 0 && typeof pricingContext.warning === "boolean") {
+                Object.assign(record, { pricingContext });
+              }
+            }
+            return [record];
           } catch {
             return [];
           }
@@ -566,16 +606,7 @@ export class ResponseUsageTap {
     if (!value || typeof value !== "object") return;
     const usage = value as Record<string, unknown>;
     if (typeof usage.service_tier === "string") this.servedTier = usage.service_tier;
-    const number = (key: string): number => typeof usage[key] === "number" && Number.isFinite(usage[key]) ? Math.max(0, usage[key] as number) : 0;
-    if (!("input_tokens" in usage || "output_tokens" in usage || "cache_read_input_tokens" in usage || "cache_creation_input_tokens" in usage)) return;
-    const current = this.usage ?? { input: 0, cached: 0, output: 0 };
-    const input = "input_tokens" in usage ? number("input_tokens") : current.input;
-    const cached = "cache_read_input_tokens" in usage ? number("cache_read_input_tokens") : current.cached;
-    const cacheWrite = "cache_creation_input_tokens" in usage
-      ? typeof usage.cache_creation_input_tokens === "number" && Number.isFinite(usage.cache_creation_input_tokens) ? number("cache_creation_input_tokens") : undefined
-      : current.cacheWrite;
-    const output = "output_tokens" in usage ? number("output_tokens") : current.output;
-    this.usage = { input, cached, ...(cacheWrite !== undefined ? { cacheWrite } : {}), output };
+    this.usage = mergeAnthropicUsage(this.usage, usage);
   }
 }
 

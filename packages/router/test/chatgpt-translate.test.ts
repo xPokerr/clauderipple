@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { StreamMapper, conversationId, conversationKey, estimateInputTokens, estimateTokens, formatSse, normalizeSchema, toResponsesRequest, toolNameForResponses, toolNameRestoreMap, type AnthropicRequest } from "../src/providers/chatgpt/translate.ts";
+import { StreamMapper, conversationId, conversationKey, estimateInputTokens, estimateTokens, formatSse, normalizeSchema, responsesTelemetry, toResponsesRequest, toolNameForResponses, toolNameRestoreMap, type AnthropicRequest } from "../src/providers/chatgpt/translate.ts";
 import { SseParser } from "../src/providers/chatgpt/sse.ts";
 import { encodeEnvelope } from "../src/reasoning.ts";
 
@@ -175,6 +175,26 @@ test("stream mapper: text + tool call + completed → Anthropic events with usag
   assert.deepEqual(msg.content[2], { type: "tool_use", id: "call_SNO4", name: "Edit", input: { file_path: "a.ts" } });
   assert.equal(msg.content[1]?.text, "Hello world");
   assert.equal(m.feed({ type: "response.completed" }).length, 0, "no events after finish");
+});
+
+test("Responses telemetry distinguishes confirmed zero, missing, and invalid cache-write data", () => {
+  const usage = (details: unknown) => responsesTelemetry({ usage: { input_tokens: 100, output_tokens: 5, input_tokens_details: details } }).usage;
+  const breakdown = (short: unknown, long: unknown) => ({ ttl_30m_tokens: short, ttl_12h_tokens: long });
+  const regular = { input: 20, cached: 80, output: 5 };
+  const wrote = { ...regular, input: 10, cacheWrite: 10 };
+  assert.deepEqual(usage({ cached_tokens: 80, cache_write_tokens: 10, cache_write_tokens_details: breakdown(10, 0) }), { ...wrote, cacheWriteLong: 0 });
+  assert.deepEqual(usage({ cached_tokens: 80, cache_write_tokens: 0 }), { ...regular, cacheWrite: 0 });
+  for (const split of [undefined, null, breakdown(8, 1), breakdown(10, undefined), breakdown("10", 0), breakdown(9.5, 0.5), breakdown(-1, 11)]) {
+    assert.deepEqual(usage({ cached_tokens: 80, cache_write_tokens: 10, cache_write_tokens_details: split }), wrote);
+  }
+  for (const invalid of [undefined, null, "10", 1.5, -1, Infinity, 21]) {
+    assert.deepEqual(usage({ cached_tokens: 80, cache_write_tokens: invalid, cache_write_tokens_details: breakdown(10, 0) }), regular);
+  }
+  assert.deepEqual(usage({ cached_tokens: 101, cache_write_tokens: 10 }), { input: 90, cached: 0, output: 5, cacheWrite: 10 });
+  assert.deepEqual(usage(null), { input: 100, cached: 0, output: 5 });
+  assert.deepEqual(responsesTelemetry(null), {});
+  assert.deepEqual(responsesTelemetry({ service_tier: "default", usage: { input_tokens: "100", output_tokens: 5 } }), { servedTier: "default" });
+  assert.deepEqual(responsesTelemetry({ service_tier: 2, usage: { input_tokens: 0, output_tokens: 0 } }), { usage: { input: 0, cached: 0, output: 0 } });
 });
 
 test("stream mapper: upstream error event becomes an Anthropic error event", () => {

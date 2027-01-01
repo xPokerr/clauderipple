@@ -7725,12 +7725,17 @@ function showLogsPanel(name) {
 $("#logs-requests-tab").addEventListener("click", () => showLogsPanel("requests"));
 $("#logs-raw-tab").addEventListener("click", () => showLogsPanel("raw"));
 $("#logs-provider").addEventListener("change", (event) => {
+  requestAccountKey = "";
   requestProvider = event.target.value;
   saveUsage();
   // The usage figures do not depend on the provider, so they are filtered at once; the requests are marked updating until their read lands.
   paintUsage();
   paintRequests();
   void refreshRequests();
+});
+$("#logs-account").addEventListener("change", (event) => {
+  requestAccountKey = event.target.value;
+  paintRequests();
 });
 
 // ---- Usage period: local calendar days, so "today" starts at this machine's midnight.
@@ -7913,6 +7918,31 @@ async function loadConfiguredProviders() {
   // Bounded like the reads that wait on it: a stalled answer here would otherwise hold both Logs reads in flight forever.
   try { configuredProviders = (await api("/api/config", { timeoutMs: LOGS_READ_TIMEOUT_MS })).providers || {}; } catch { /* the usage and requests still name their providers */ }
 }
+// The accounts named on the loaded rows; the chosen one stays listed after its rows age out.
+const knownRequestAccounts = new Map();
+let renderedAccountNames = "";
+function renderAccountFilter(records) {
+  // The rows run newest first, so a renamed account is listed by its latest name.
+  const named = new Set();
+  for (const record of records) {
+    const key = accountKeyOf(record);
+    if (!key || named.has(key)) continue;
+    named.add(key);
+    // The current login and a stored account can carry one email: the current one says which it is.
+    const current = record.account === "current" && record.accountLabel ? ` (${t("providers.anthropicCurrent")})` : "";
+    knownRequestAccounts.set(key, `${requestAccount(record)}${current} · ${providerDisplayName(record.provider)}`);
+  }
+  const loaded = new Set(records.map(accountKeyOf));
+  for (const key of knownRequestAccounts.keys()) if (!loaded.has(key) && key !== requestAccountKey) knownRequestAccounts.delete(key);
+  const names = [...knownRequestAccounts].sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]));
+  const signature = JSON.stringify(names);
+  const select = $("#logs-account");
+  if (signature !== renderedAccountNames) {
+    renderedAccountNames = signature;
+    select.replaceChildren(el("option", { value: "", text: t("logs.all") }), ...names.map(([key, title]) => el("option", { value: key, text: title })));
+  }
+  if (select.value !== requestAccountKey) select.value = requestAccountKey;
+}
 function purposeTag(purpose) {
   const keys = {
     "auto-mode-classifier": "logs.autoModeCheck",
@@ -8018,6 +8048,131 @@ function requestAccount(record) {
   // An API key's label is kept on its row when the request runs; the keys configured now do not decide it.
   return record.credential || "";
 }
+// The account filter's choice: it narrows only the loaded request rows, never the usage figures.
+let requestAccountKey = "";
+/**
+ * One person per key: a stored account is its id, whatever it is renamed to; the current and borrowed
+ * Codex logins can be switched, so those are told apart by the name their row snapshotted.
+ */
+function accountKeyOf(record) {
+  const switchable = record.account === "current" || record.account === "codex";
+  const name = !record.account ? record.credential || "" : switchable ? record.accountLabel || "" : "";
+  return record.account || name ? JSON.stringify([record.provider, record.account || "", name]) : "";
+}
+/**
+ * One line over the chosen account's loaded recent rows (never the failed list too, which repeats
+ * them): a sample, not its history. Only token requests can be priced, and none priced reads "—".
+ */
+function accountSampleText(records, key) {
+  const own = records.filter((record) => accountKeyOf(record) === key && record.kind !== "count_tokens");
+  // A successful agent turn whose calls have rows of their own is no request beside them, but the
+  // tokens and cost it alone carries still add up.
+  const requests = own.filter((record) => !(record.ok && record.agentCalls?.n > 0));
+  const used = own.filter((record) => record.kind === "messages" && record.usage);
+  const tokened = requests.filter((record) => record.kind === "messages" && record.usage && totalInputOf(record.usage) + (record.usage.output || 0) > 0);
+  const priced = tokened.filter((record) => Number.isFinite(record.costUsd));
+  const charged = used.filter((record) => Number.isFinite(record.costUsd));
+  const estimated = charged.some((record) => record.costEstimated || record.costDetail?.estimatedCharges > 0);
+  const cost = charged.length ? `${estimated ? "≈" : ""}${preciseUsdText(charged.reduce((sum, record) => sum + record.costUsd, 0))}` : "—";
+  return t("logs.accountSample", {
+    count: formatNumber(requests.length),
+    input: formatNumber(used.reduce((sum, record) => sum + totalInputOf(record.usage), 0)),
+    output: formatNumber(used.reduce((sum, record) => sum + (record.usage.output || 0), 0)),
+    cost, priced: formatNumber(priced.length), tokened: formatNumber(tokened.length),
+  });
+}
+// ---- Cost detail: API-equivalent parts of one request or of a period's bucket, never a bill.
+/** Small amounts keep four decimals: one request is often worth less than a cent. */
+function preciseUsdText(usd) {
+  const size = Math.abs(usd);
+  const sign = usd < 0 ? "−" : "";
+  if (size === 0) return "$0.00";
+  if (size < 0.0001) return `${sign}<$0.0001`;
+  return `${sign}$${size.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: size < 1 ? 4 : 2 })}`;
+}
+function hasCostDetail(detail) {
+  return Boolean(detail) && ["uncached", "cacheRead", "cacheWrite", "output"].every((key) => Number.isFinite(detail[key]));
+}
+/** One labelled value, in the request detail's grid. */
+function detailCell(label, value) {
+  return el("div", {}, [el("span", { class: "detail-label", text: label }), el("span", { class: "detail-value", text: value })]);
+}
+/**
+ * The four parts with their shares, their total, what caching saved net (negative when it cost more)
+ * and the input's blended price over the tokens the breakdown itself covers.
+ */
+function costPartCells(detail, estimated) {
+  const parts = [["logs.detail.uncached", detail.uncached], ["logs.detail.cacheRead", detail.cacheRead], ["logs.detail.cacheWrite", detail.cacheWrite], ["logs.th.output", detail.output]];
+  const total = parts.reduce((sum, [, usd]) => sum + usd, 0);
+  // The breakdown's own count of estimated charges, where the router sends it.
+  const approximate = Number.isFinite(detail.estimatedCharges) ? detail.estimatedCharges > 0 : estimated;
+  const money = (usd) => `${approximate ? "≈" : ""}${preciseUsdText(usd)}`;
+  const cells = parts.map(([key, usd]) => detailCell(t(key), `${money(usd)} · ${(total > 0 ? usd / total * 100 : 0).toFixed(1)}%`));
+  cells.push(detailCell(t("logs.costDetail.total"), money(total)));
+  // Without the router's exact figure it is a difference of sums, whose float noise is not a saving.
+  const difference = detail.noCache - total;
+  const saving = Number.isFinite(detail.cacheSavings) ? detail.cacheSavings : Math.abs(difference) < 1e-9 ? 0 : difference;
+  if (Number.isFinite(saving)) cells.push(detailCell(t("logs.costDetail.saving"), money(saving)));
+  if (detail.inputTokens > 0) cells.push(detailCell(t("logs.costDetail.blended"), money((total - detail.output) / detail.inputTokens * 1e6)));
+  return cells;
+}
+/** A request's cost, price tier and speed, under its detail; null when it has none of them. */
+function requestCost(record) {
+  const priced = Number.isFinite(record.costUsd);
+  const context = record.pricingContext;
+  if (!priced && !record.usage && !context) return null;
+  const detail = hasCostDetail(record.costDetail) ? record.costDetail : null;
+  const cells = [];
+  if (detail) cells.push(...costPartCells(detail, record.costEstimated));
+  else if (priced) cells.push(detailCell(t("logs.costDetail.total"), `${record.costEstimated ? "≈" : ""}${preciseUsdText(record.costUsd)}`));
+  const rate = outputRateOf(record);
+  if (rate !== null) cells.push(detailCell(t("logs.costDetail.speed"), formatRate(rate)));
+  if (context) {
+    const tier = context.tier === "long" ? "long" : context.warning ? "near" : "short";
+    cells.push(detailCell(t("logs.costDetail.tier"), t(`logs.costDetail.${tier}`, { threshold: formatNumber(context.threshold) })));
+  }
+  const notes = [
+    !priced ? t("logs.costDetail.unpriced") : detail ? null : t("logs.costDetail.noBreakdown"),
+    priced ? t("logs.costDetail.basis") : null,
+    context ? t("logs.costDetail.thresholdNote") : null,
+  ].filter(Boolean);
+  return el("div", { class: "request-cost" }, [
+    cells.length ? el("div", { class: "request-detail-grid" }, cells) : null,
+    ...notes.map((line) => el("p", { class: "cost-line", text: line })),
+  ].filter(Boolean));
+}
+/** One bucket's breakdown and Long-tier share, with how many of its requests each one covers. */
+function bucketCost(title, bucket) {
+  // Residual agent-turn data alone counts no request yet costs real money.
+  const held = bucket && hasCostDetail(bucket.costDetail) ? bucket.costDetail : null;
+  const detail = held && (held.requests > 0 || held.uncached + held.cacheRead + held.cacheWrite + held.output > 0) ? held : null;
+  const long = bucket && bucket.longContext && bucket.longContext.requests > 0 ? bucket.longContext : null;
+  if (!detail && !long) return null;
+  const share = (part, whole) => (whole > 0 ? part / whole * 100 : 0).toFixed(1);
+  const lines = [];
+  if (!detail) lines.push(t("logs.costDetail.none"));
+  else if (detail.requests > 0 && detail.requests < bucket.count) lines.push(t("logs.costDetail.coverage", { covered: formatNumber(detail.requests), count: formatNumber(bucket.count) }));
+  if (bucket.estimatedRequests > 0) lines.push(t("logs.cost.estimated", { count: formatNumber(bucket.estimatedRequests) }));
+  if (bucket.unpricedRequests > 0) lines.push(t("logs.cost.unpriced", { count: formatNumber(bucket.unpricedRequests) }));
+  if (long) lines.push(t("logs.costDetail.longShare", { long: formatNumber(long.longRequests), eligible: formatNumber(long.requests), percent: share(long.longRequests, long.requests), tokenPercent: share(long.longInputTokens, long.inputTokens), count: formatNumber(bucket.count) }), t("logs.costDetail.thresholdNote"));
+  return el("section", { class: "cost-bucket" }, [
+    el("h3", { text: title }),
+    detail ? el("div", { class: "request-detail-grid" }, costPartCells(detail, bucket.estimatedRequests > 0)) : null,
+    ...lines.map((line) => el("p", { class: "cost-line", text: line })),
+  ].filter(Boolean));
+}
+/** The disclosure under the summary: the total's breakdown, then each model's. Its open state is the browser's. */
+function renderCostDetail(summary) {
+  const total = summary && (requestProvider ? (summary.providers || {})[requestProvider] : summary.total);
+  const models = ((summary && summary.models) || []).filter((entry) => !requestProvider || entry.provider === requestProvider);
+  const blocks = [
+    bucketCost(t("logs.costDetail.total"), total),
+    ...models.map((entry) => bucketCost(`${entry.model} · ${providerDisplayName(entry.provider)}`, entry)),
+  ].filter(Boolean);
+  // A router that prices requests but has no breakdown (older data) says so; one that sends no cost shows nothing.
+  $("#logs-cost-detail").hidden = !blocks.length && !(total && Number.isFinite(total.costUsd) && total.count > 0);
+  $("#logs-cost-detail-body").replaceChildren(el("p", { class: "cost-line", text: t(blocks.length ? "logs.costDetail.basis" : "logs.costDetail.none") }), ...blocks);
+}
 function requestDetail(record) {
   const purpose = purposeTag(record.purpose);
   const details = [
@@ -8035,9 +8190,10 @@ function requestDetail(record) {
   if (record.requestedTier || record.servedTier) details.push([t("logs.detail.tier"), `${record.requestedTier || t("logs.none")} / ${record.servedTier || t("logs.none")}`]);
   const cells = details.map(([label, value]) => el("div", {}, [el("span", { class: "detail-label", text: label }), el("span", { class: "detail-value" }, Array.isArray(value) ? value : [value])]));
   if (record.note) cells.push(el("div", { class: "request-note" }, [el("span", { class: "detail-label", text: t("logs.detail.note") }), el("span", { class: "detail-value", text: record.note })]));
-  return el("tr", { class: "request-detail" }, [el("td", { colspan: "7" }, [el("div", { class: "request-detail-grid" }, cells)])]);
+  const cost = requestCost(record);
+  return el("tr", { class: "request-detail" }, [el("td", { colspan: "8" }, [el("div", { class: "request-detail-grid" }, cells), cost].filter(Boolean))]);
 }
-function requestRow(record, onClick) {
+function requestRow(record, onClick, expanded = false) {
   const row = el("tr", { class: "request-row", title: record.note || "", onclick: onClick });
   // The requested name's `@effort` is the agent file's default, not what was sent: a marker can
   // override it, and `gpt-6-sol@medium` beside an effort of high read as a contradiction
@@ -8053,6 +8209,8 @@ function requestRow(record, onClick) {
     providerBadge(record.provider, account || providerDisplayName(record.provider), account ? providerDisplayName(record.provider) : undefined),
     // The requested tier, not the served one: the ChatGPT sign-in answers `default` to a Fast request (#54).
     record.requestedTier === "priority" ? el("span", { class: "fast-tag", text: "FAST", title: t("logs.fastHelp") }) : null,
+    // Words, not a hover: the row's detail says what the threshold is.
+    record.pricingContext && (record.pricingContext.tier === "long" || record.pricingContext.warning) ? el("span", { class: "tier-tag", text: t(record.pricingContext.tier === "long" ? "logs.tag.long" : "logs.tag.near") }) : null,
   ].filter(Boolean));
   // The whole input, not the uncached remainder: a fully cached Anthropic turn reports `input: 2`,
   // which read as a two-token request (2026-09-23). The split is in the detail row.
@@ -8072,11 +8230,13 @@ function requestRow(record, onClick) {
     : el("span", { class: `status-text ${record.ok ? "ok" : "bad"}`, text: `${record.ok ? t("logs.status.ok") : t("logs.status.error")} ${record.status}` });
   // Column classes let a narrow window lay the same row out as a two-line list item.
   row.append(
-    el("td", { class: "c-time", text: timeOf(record.at) }),
+    // The button is the keyboard's way to the detail; its click reaches the row's handler.
+    el("td", { class: "c-time" }, [el("button", { type: "button", class: "row-toggle", "data-row": record.id, "aria-expanded": String(expanded), text: timeOf(record.at) })]),
     el("td", { class: "c-model" }, [model]),
     el("td", { class: "c-effort", text: record.effort || t("common.notAvailable") }),
     el("td", { class: "c-in" }, [input]),
     el("td", { class: record.usage ? "c-out" : "c-out no-usage", text: record.usage ? formatNumber(record.usage.output) : t("common.notAvailable") }),
+    el("td", { class: "c-cost" }, [Number.isFinite(record.costUsd) ? `${record.costEstimated ? "≈" : ""}${preciseUsdText(record.costUsd)}` : "—"]),
     el("td", { class: "c-dur", title: rate === null ? undefined : t("logs.rateHelp") }, [
       formatSeconds(record.ms),
       el("span", { class: "rate-pill", ...(rate === null ? { "aria-hidden": "true" } : { text: formatRate(rate) }) }),
@@ -8121,16 +8281,19 @@ function renderRequests(list) {
   const left = scroll.scrollLeft;
   const tbody = $(`#${list.id}-table tbody`);
   const collapsedLimit = 5;
-  const expandable = list.records.length > collapsedLimit;
+  const matching = requestAccountKey ? list.records.filter((record) => accountKeyOf(record) === requestAccountKey) : list.records;
+  const expandable = matching.length > collapsedLimit;
   const open = expandable && list.open;
   // A collapsed list keeps the record whose details are open even when new requests push it past the
   // fifth row, so a poll does not close the details while they are being read.
-  const records = open ? list.records : list.records.filter((record, index) => index < collapsedLimit || record.id === list.expandedId);
+  const records = open ? matching : matching.filter((record, index) => index < collapsedLimit || record.id === list.expandedId);
   let rowsFor = requestRowsFor.get(list.id);
   if (!rowsFor) {
     rowsFor = reusingRows();
     requestRowsFor.set(list.id, rowsFor);
   }
+  // A redrawn row takes the keyboard focus its predecessor held.
+  const focused = tbody.contains?.(document.activeElement) ? document.activeElement.getAttribute("data-row") : null;
   setChildrenIfChanged(tbody, rowsFor(
     records,
     (record) => record.id,
@@ -8140,10 +8303,11 @@ function renderRequests(list) {
       const row = requestRow(record, () => {
         list.expandedId = list.expandedId === record.id ? null : record.id;
         renderRequests(list);
-      });
+      }, list.expandedId === record.id);
       return list.expandedId === record.id ? [row, requestDetail(record)] : [row];
     },
   ));
+  if (focused) tbody.querySelector(`[data-row="${CSS.escape(focused)}"]`)?.focus();
   scroll.hidden = records.length === 0;
   $(`#${list.id}-empty`).hidden = records.length !== 0;
   const note = $(`#${list.id}-note`);
@@ -8199,9 +8363,11 @@ function paintUsage() {
   if (figures) {
     renderSummary(lastSummary);
     renderModelUsage(lastSummary);
+    renderCostDetail(lastSummary);
   } else if (failed) {
     summary.replaceChildren();
     $("#logs-cost-note").hidden = true;
+    $("#logs-cost-detail").hidden = true;
     tbody.replaceChildren();
     card.hidden = true;
     $("#models-empty").hidden = true;
@@ -8209,6 +8375,7 @@ function paintUsage() {
     summary.classList.remove("with-cost");
     summary.replaceChildren(...skeletonChips());
     $("#logs-cost-note").hidden = true;
+    $("#logs-cost-detail").hidden = true;
     tbody.replaceChildren(...skeletonRows(6, 3));
     card.hidden = false;
     $("#models-empty").hidden = true;
@@ -8231,7 +8398,7 @@ function paintRequests() {
       renderRequests(list);
     } else {
       const tbody = $(`#${list.id}-table tbody`);
-      tbody.replaceChildren(...(failed ? [] : skeletonRows(7, 5)));
+      tbody.replaceChildren(...(failed ? [] : skeletonRows(8, 5)));
       scroll.hidden = failed;
       $(`#${list.id}-empty`).hidden = true;
       $(`#${list.id}-note`).hidden = true;
@@ -8239,6 +8406,9 @@ function paintRequests() {
     }
     scroll.classList.toggle("is-updating", state === "dimmed");
   }
+  const sample = $("#logs-account-sample");
+  sample.hidden = !(figures && requestAccountKey);
+  sample.textContent = sample.hidden ? "" : accountSampleText(recentRequests.records, requestAccountKey);
   paintLoadingLine();
 }
 /** The one line that says a read is in flight: shown while an area waits for its selection's figures, and not while a failure is what shows. */
@@ -8334,6 +8504,7 @@ async function refreshRequests(poll = false) {
   await Promise.all([usageRead, requestsRead]);
   // The failed list reaches further back than the recent one, so its providers are offered too.
   renderProviderFilter(lastSummary, [...recentRequests.records, ...failedRequests.records]);
+  renderAccountFilter([...recentRequests.records, ...failedRequests.records]);
 }
 let rawLogReading = false;
 async function refreshLogs(poll = false) {

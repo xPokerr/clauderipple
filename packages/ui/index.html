@@ -223,6 +223,7 @@
         <div class="group logs-summary" id="logs-summary"></div>
         <div class="group empty-card" id="logs-usage-error" role="alert" hidden data-i18n="common.loadFailed">Could not load.</div>
         <div class="logs-cost-note" id="logs-cost-note" hidden></div>
+        <details class="group logs-cost-detail" id="logs-cost-detail" hidden><summary data-i18n="logs.costDetail.title">Cost breakdown</summary><div id="logs-cost-detail-body"></div></details>
       </section>
       <section class="section">
         <div class="logs-header-row"><h2 class="section-title" data-i18n="logs.byModel">Usage by model</h2></div>
@@ -231,14 +232,15 @@
         <div class="group empty-card" id="models-error" role="alert" hidden data-i18n="common.loadFailed">Could not load.</div>
       </section>
       <section class="section">
+        <div class="logs-account-row"><label class="logs-filter"><span data-i18n="logs.detail.account">Account</span><select id="logs-account" aria-describedby="logs-account-note"><option value="" data-i18n="logs.all">All</option></select></label><span class="small" id="logs-account-note" data-i18n="logs.accountNote">Filters only the loaded recent and failed requests, not usage totals.</span><span class="small" id="logs-account-sample" hidden></span></div>
         <div class="logs-header-row"><div><h2 class="section-title" id="requests-title" data-i18n="logs.recent">Recent requests</h2><span class="small" id="requests-note" hidden></span></div><button id="requests-toggle" class="btn secondary compact" type="button" aria-controls="requests-table" aria-expanded="false" hidden></button></div>
-        <div class="group logs-table-card"><table id="requests-table" class="requests-table" aria-labelledby="requests-title"><thead><tr><th data-i18n="logs.th.time">Time</th><th data-i18n="logs.th.models">Model</th><th data-i18n="logs.th.effort">effort</th><th data-i18n="logs.th.input">Input</th><th data-i18n="logs.th.output">Output</th><th data-i18n="logs.th.duration">Duration</th><th data-i18n="logs.th.status">Status</th></tr></thead><tbody></tbody></table></div>
+        <div class="group logs-table-card"><table id="requests-table" class="requests-table" aria-labelledby="requests-title"><thead><tr><th data-i18n="logs.th.time">Time</th><th data-i18n="logs.th.models">Model</th><th data-i18n="logs.th.effort">effort</th><th data-i18n="logs.th.input">Input</th><th data-i18n="logs.th.output">Output</th><th data-i18n="logs.th.cost">Cost</th><th data-i18n="logs.th.duration">Duration</th><th data-i18n="logs.th.status">Status</th></tr></thead><tbody></tbody></table></div>
         <div class="group empty-card" id="requests-empty" hidden data-i18n="logs.empty">No requests yet.</div>
         <div class="group empty-card" id="requests-error" role="alert" hidden data-i18n="common.loadFailed">Could not load.</div>
       </section>
       <section class="section">
         <div class="logs-header-row"><div><h2 class="section-title" id="failed-requests-title" data-i18n="logs.recentFailed">Recent failed requests</h2><span class="small" id="failed-requests-note" hidden></span></div><button id="failed-requests-toggle" class="btn secondary compact" type="button" aria-controls="failed-requests-table" aria-expanded="false" hidden></button></div>
-        <div class="group logs-table-card"><table id="failed-requests-table" class="requests-table" aria-labelledby="failed-requests-title"><thead><tr><th data-i18n="logs.th.time">Time</th><th data-i18n="logs.th.models">Model</th><th data-i18n="logs.th.effort">effort</th><th data-i18n="logs.th.input">Input</th><th data-i18n="logs.th.output">Output</th><th data-i18n="logs.th.duration">Duration</th><th data-i18n="logs.th.status">Status</th></tr></thead><tbody></tbody></table></div>
+        <div class="group logs-table-card"><table id="failed-requests-table" class="requests-table" aria-labelledby="failed-requests-title"><thead><tr><th data-i18n="logs.th.time">Time</th><th data-i18n="logs.th.models">Model</th><th data-i18n="logs.th.effort">effort</th><th data-i18n="logs.th.input">Input</th><th data-i18n="logs.th.output">Output</th><th data-i18n="logs.th.cost">Cost</th><th data-i18n="logs.th.duration">Duration</th><th data-i18n="logs.th.status">Status</th></tr></thead><tbody></tbody></table></div>
         <div class="group empty-card" id="failed-requests-empty" hidden data-i18n="logs.failedEmpty">No failed requests yet.</div>
         <div class="group empty-card" id="failed-requests-error" role="alert" hidden data-i18n="common.loadFailed">Could not load.</div>
       </section>

@@ -11,7 +11,7 @@ import { SseParser } from "./sse.ts";
 import { fetchWithRetry } from "../retry.ts";
 import { StartInputs } from "../start-input.ts";
 import { looksLikeAuth } from "../openai/index.ts";
-import { StreamMapper, conversationKey, estimateTokens, formatSse, serverToolNames, toResponsesRequest, toolNameRestoreMap, type AnthropicRequest, type TranslateOptions } from "./translate.ts";
+import { StreamMapper, conversationKey, estimateTokens, formatSse, responsesTelemetry, serverToolNames, toResponsesRequest, toolNameRestoreMap, type AnthropicRequest, type TranslateOptions } from "./translate.ts";
 import { refusesReplayedReasoning } from "../../reasoning.ts";
 import type { RequestUsage } from "../../requestlog.ts";
 import { exhaustionHeaders, providerExhaustion, type ProviderExhaustion } from "../../health.ts";
@@ -1230,10 +1230,12 @@ export class ChatGptAdapter {
     const parser = new SseParser();
     const decoder = new TextDecoder();
     let bytes = 0;
-    let usage: RequestUsage | undefined;
+    let telemetry: ReturnType<typeof responsesTelemetry> = {};
     // The backend answers Codex's streaming turns with no content-type at all (measured 2026-09-24),
     // so anything not declared JSON is read as the event stream it is.
     const isSse = !/json/i.test(upstream.headers.get("content-type") ?? "");
+    // shortcut: skip telemetry on JSON Responses over 1 MiB; use incremental parsing if needed.
+    let jsonChunks: Uint8Array[] | undefined = !isSse && upstream.ok && subPath.startsWith("/responses") ? [] : undefined;
     try {
       if (upstream.body) {
         const reader = upstream.body.getReader();
@@ -1247,26 +1249,28 @@ export class ChatGptAdapter {
           if (!res.writableEnded && !res.destroyed) res.write(value);
           if (isSse) {
             for (const ev of parser.feed(decoder.decode(value, { stream: true }))) {
-              if (ev.type !== "response.completed") continue;
-              const u = (ev.response as { usage?: { input_tokens?: number; input_tokens_details?: { cached_tokens?: number }; output_tokens?: number } } | undefined)?.usage;
-              if (u) {
-                const cached = u.input_tokens_details?.cached_tokens ?? 0;
-                usage = { input: (u.input_tokens ?? 0) - cached, cached, output: u.output_tokens ?? 0 };
-              }
-              opts.onCompleted?.({ status: upstream.status, bytes, ...(usage ? { usage } : {}), ...(owner ? { account: owner } : {}), ...(ownerBorrowed ?? {}), note: `codex passthrough account=${owner ? owner.slice(0, 8) : "caller"}` });
+              if (ev.type !== "response.completed" && ev.type !== "response.incomplete" && ev.type !== "response.failed") continue;
+              telemetry = responsesTelemetry(ev.response);
+              if (ev.type !== "response.failed") opts.onCompleted?.({ status: upstream.status, bytes, ...telemetry, ...(owner ? { account: owner } : {}), ...(ownerBorrowed ?? {}), note: `codex passthrough account=${owner ? owner.slice(0, 8) : "caller"}` });
             }
+          } else if (jsonChunks) {
+            if (bytes <= 1024 * 1024) jsonChunks.push(value);
+            else jsonChunks = undefined;
           }
         }
       }
     } catch (e) {
       if (!ac.signal.aborted) this.log.warn(`chatgpt ${this.name}: codex passthrough interrupted: ${(e as Error).message}`);
       res.destroy();
-      return { status: upstream.status, bytes, ...(owner ? { account: owner } : {}), ...(ownerBorrowed ?? {}), note: "stream interrupted" };
+      return { status: upstream.status, bytes, ...telemetry, ...(owner ? { account: owner } : {}), ...(ownerBorrowed ?? {}), note: "stream interrupted" };
     } finally {
       res.off("close", onClose);
     }
+    if (jsonChunks && bytes > 0) {
+      try { telemetry = responsesTelemetry(JSON.parse(Buffer.concat(jsonChunks, bytes).toString("utf8"))); } catch { /* malformed JSON still relays unchanged */ }
+    }
     if (!res.writableEnded) res.end();
-    return { status: upstream.status, bytes, ...(usage ? { usage } : {}), ...(owner ? { account: owner } : {}), ...(ownerBorrowed ?? {}), note: `codex passthrough account=${owner ? owner.slice(0, 8) : "caller"}` };
+    return { status: upstream.status, bytes, ...telemetry, ...(owner ? { account: owner } : {}), ...(ownerBorrowed ?? {}), note: `codex passthrough account=${owner ? owner.slice(0, 8) : "caller"}` };
   }
 
   /**
@@ -1507,9 +1511,7 @@ export class ChatGptAdapter {
     }
 
     if (ac.signal.aborted && !mapper.isFinished) {
-      const u = mapper.usage;
       return { status: 0, account: credential.ownerId, ...(borrowedLabelOf(credential) ?? {}), bytes, note: "client closed",
-        usage: { input: u.input_tokens, cached: u.cache_read_input_tokens, output: u.output_tokens },
         ...(messageSent ? { messageId: mapper.messageId } : {}) };
     }
     const failure = mapper.failure;
@@ -1534,16 +1536,10 @@ export class ChatGptAdapter {
       note: failure
         ? `${wantStream ? "mid-stream " : ""}${failure.type}: ${failure.message} (in=${u.input_tokens} cached=${u.cache_read_input_tokens} out=${u.output_tokens} replayed=${carried.replayed} reasoning=${mapper.reasoningCount})`
         : `in=${u.input_tokens} cached=${u.cache_read_input_tokens} out=${u.output_tokens} stop=${mapper.stopReason} replayed=${carried.replayed} reasoning=${mapper.reasoningCount}${upstreamReq.service_tier ? " fast" : ""}`,
-      usage: {
-        input: u.input_tokens,
-        cached: u.cache_read_input_tokens,
-        ...(u.cache_creation_input_tokens > 0 ? { cacheWrite: u.cache_creation_input_tokens } : {}),
-        output: u.output_tokens,
-      },
+      ...mapper.telemetry,
       stopReason: mapper.stopReason,
       ...((!wantStream && !failure) || messageSent ? { messageId: mapper.messageId } : {}),
       ...(upstreamReq.service_tier !== undefined ? { requestedTier: upstreamReq.service_tier } : {}),
-      ...(mapper.servedTier !== undefined ? { servedTier: mapper.servedTier } : {}),
     };
   }
 }

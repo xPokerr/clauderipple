@@ -104,7 +104,7 @@ function load(configuredProviders: Record<string, unknown> = {}, lang = "en"): B
     providerClass: () => "provider-chatgpt", providerLabel: (name: string) => name, providerTitle: (name: string) => name, providerDisplayName: (name: string) => name, providerEntry: () => undefined, providerHue: () => "#10a37f",
     requestProvider: "", requestsDrawnKey: null as string | null, requestsFailedKey: null as string | null,
     usagePeriod: "hour", usageFrom: "", usageTo: "", usageDrawnKey: null as string | null, usageFailedKey: null as string | null,
-    requestLists,
+    requestLists, recentRequests: requestLists[0],
   };
   const body = `${code}
     return {
@@ -325,8 +325,8 @@ test("each request row names the account that answered in the provider badge", (
   assert.ok(texts(rows[1]!).includes("first@example.test"));
   assert.ok(texts(rows[1]!).includes("Provider"), "the detail names the provider the badge no longer shows");
   assert.ok(texts(rows[2]!).includes("second@example.test"));
-  assert.equal(rows[0]!.children.length, 7, "the narrow-width column layout is unchanged");
-  assert.equal(rows[1]!.children[0]!.attrs.colspan, "7");
+  assert.equal(rows[0]!.children.length, 8, "one cell per column, the cost among them");
+  assert.equal(rows[1]!.children[0]!.attrs.colspan, "8");
 });
 
 test("a lone account is still named on its row and in its detail; old OAuth records stay unchanged", () => {

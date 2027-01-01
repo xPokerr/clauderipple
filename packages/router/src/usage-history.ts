@@ -2,12 +2,29 @@ import fs from "node:fs";
 import path from "node:path";
 import type { RequestRecord } from "./requestlog.ts";
 import { normalizeAaBase } from "./model-scores.ts";
-import { chargeOf, priceOf } from "./prices.ts";
+import { chargeOf, priceOf, pricingContextOf, type CostDetail } from "./prices.ts";
 
 const HOUR_MS = 3_600_000;
 const RECENT_SLACK_MS = 60_000;
+type LongContext = { requests: number; longRequests: number; inputTokens: number; longInputTokens: number };
+type CostTelemetry = { costDetail?: CostDetail; longContext?: LongContext };
+const COST_FIELDS = ["uncached", "cacheRead", "cacheWrite", "output", "noCache", "inputTokens", "requests", "estimatedCharges"] as const;
+const COST_SUM_FIELDS = [...COST_FIELDS, "cacheSavings"] as const;
+const CONTEXT_FIELDS = ["requests", "longRequests", "inputTokens", "longInputTokens"] as const;
 
-export type SummaryBucket = {
+function nonnegative(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function validFields<K extends string>(value: unknown, fields: readonly K[]): value is Record<K, number> {
+  return !!value && typeof value === "object" && fields.every(key => nonnegative((value as Record<K, unknown>)[key]));
+}
+
+export function validCostDetail(value: unknown): value is CostDetail {
+  return validFields(value, COST_FIELDS) && Number.isFinite((value as Partial<CostDetail>).cacheSavings);
+}
+
+export type SummaryBucket = CostTelemetry & {
   count: number;
   ok: number;
   failed: number;
@@ -29,7 +46,7 @@ export type SummaryBucket = {
 export type ModelUsageBucket = SummaryBucket & { provider: string; model: string; purpose?: "web-search" };
 
 /** The part of a bucket that is summed across records and hours; `ms` is the sum of durations. */
-export type BucketTotals = {
+export type BucketTotals = CostTelemetry & {
   count: number;
   ok: number;
   failed: number;
@@ -158,20 +175,33 @@ export function emptyTotals(): BucketTotals {
 type Priced = Pick<BucketTotals, "cost" | "unpriced" | "estimated">;
 const NOTHING: Priced = { cost: 0, unpriced: 0, estimated: 0 };
 
-/**
- * One record's cost. A count_tokens call and a record without tokens cost nothing and are not
- * unpriced. An image is billed per image, not per token, so it costs nothing here and is neither
- * unpriced nor estimated. Any other record with tokens is priced by its model, and is unpriced when
- * no price is known; it is estimated when a component it used is not official.
- */
-function recordCost(record: RequestRecord): Priced {
+/** Calculates a request's API equivalent without pricing token counts, images, or non-upstream replies. */
+export function requestPricing(record: RequestRecord): Pick<RequestRecord, "costUsd" | "costEstimated" | "costDetail" | "pricingContext"> {
   const usage = record.usage;
-  if (!usage || record.kind === "count_tokens" || record.kind === "image" || !accounted(usage)) return NOTHING;
+  if (!usage || record.kind === "count_tokens" || record.kind === "image" || record.upstreamCalled === false || !accounted(usage)) return {};
   const cacheWrite = usage.cacheWrite ?? 0;
-  const price = priceOf(record.provider, modelRowOf(record).model, usage.input + usage.cached + cacheWrite, record.servedTier);
-  if (!price) return { cost: 0, unpriced: 1, estimated: 0 };
-  const charge = chargeOf(price, { input: usage.input, cached: usage.cached, cacheWrite, output: usage.output });
-  return { cost: charge.usd, unpriced: 0, estimated: charge.estimated ? 1 : 0 };
+  if (![usage.input, usage.cached, cacheWrite, usage.output].every(nonnegative)) return {};
+  const input = usage.input + usage.cached + cacheWrite;
+  const model = modelRowOf(record).model;
+  const pricingContext = pricingContextOf(model, input);
+  const context = pricingContext ? { pricingContext } : {};
+  const price = priceOf(record.provider, model, input, record.servedTier);
+  if (!price) return context;
+  const charge = chargeOf(price, { ...usage, cacheWrite }, model, usage.cacheWriteLong);
+  const estimated = charge.estimated || usage.partial === true;
+  return { ...context, costUsd: charge.usd, costEstimated: estimated, costDetail: { ...charge.detail, estimatedCharges: Number(estimated), requests: Number(!isAgentEnvelope(record)) } };
+}
+
+function recordCost(record: RequestRecord): Priced & CostTelemetry {
+  if (record.upstreamCalled === false || record.kind === "count_tokens" || record.kind === "image" || !accounted(record.usage)) return NOTHING;
+  const priced = record.costUsd !== undefined ? record : requestPricing(record);
+  const input = record.usage!.input + record.usage!.cached + (record.usage!.cacheWrite ?? 0);
+  const long = priced.pricingContext ? Number(priced.pricingContext.tier === "long") : undefined;
+  return {
+    cost: priced.costUsd ?? 0, unpriced: Number(priced.costUsd === undefined), estimated: Number(priced.costEstimated === true),
+    ...(priced.costDetail ? { costDetail: priced.costDetail } : {}),
+    ...(long !== undefined ? { longContext: { requests: 1, longRequests: long, inputTokens: input, longInputTokens: long * input } } : {}),
+  };
 }
 
 /**
@@ -224,20 +254,20 @@ const REPRICED_CACHE_MODELS = new Set(["gpt-6-2-astra", "gpt-6-2-sol"]);
  * Hours with unpriced requests or cache writes cannot isolate that old estimate.
  */
 function estimatedCacheRead(bucket: HourBucket): boolean {
-  return bucket.estimated > 0 && bucket.unpriced === 0 && bucket.cached > 0 && bucket.cacheWrite === 0
+  return !bucket.costDetail && bucket.estimated > 0 && bucket.unpriced === 0 && bucket.cached > 0 && bucket.cacheWrite === 0
     && REPRICED_CACHE_MODELS.has(normalizeAaBase(bucket.m));
 }
 
 // Older 6.3 and Gemini 4 rows either lacked a price or used full input for cache hits.
 // Mixed hours need a replacement charge for the *whole* hour, never an added charge.
 function needsPublishedRates(bucket: HourBucket): boolean {
-  return (bucket.unpriced > 0 || bucket.estimated > 0) && !bucket.cacheWrite && accounted(bucket)
+  return !bucket.costDetail && (bucket.unpriced > 0 || bucket.estimated > 0) && !bucket.cacheWrite && accounted(bucket)
     && /^(?:gpt-6-3-astra|(?:agy-)?gemini-4-(?:neon|carbon|hydrogen))$/.test(normalizeAaBase(bucket.m));
 }
 
 /** Whether a summary prices this bucket at read time, so its figures can change without the bucket changing. */
 function priceDependent(bucket: HourBucket): boolean {
-  return bucket.legacy === true || whollyUnpriced(bucket) || estimatedCacheRead(bucket);
+  return bucket.legacy === true || whollyUnpriced(bucket) || estimatedCacheRead(bucket) || needsPublishedRates(bucket);
 }
 
 function totalsOf(bucket: HourBucket): BucketTotals {
@@ -259,6 +289,10 @@ function totalsOf(bucket: HourBucket): BucketTotals {
   return { ...bucket, cost: Math.max(0, corrected) };
 }
 
+function isAgentEnvelope(record: RequestRecord): boolean {
+  return record.ok && (record.agentCalls?.n ?? 0) > 0;
+}
+
 /**
  * The same counting rules as `RequestLog.summary`, for one record.
  *
@@ -269,8 +303,7 @@ function totalsOf(bucket: HourBucket): BucketTotals {
  */
 export function recordTotals(record: RequestRecord): BucketTotals {
   const totals = emptyTotals();
-  const envelope = record.ok && (record.agentCalls?.n ?? 0) > 0;
-  if (!envelope) {
+  if (!isAgentEnvelope(record)) {
     totals.count = 1;
     if (record.ok) totals.ok = 1;
     else if (!record.resent) totals.failed = 1;
@@ -298,6 +331,14 @@ export function addTotals(target: BucketTotals, source: BucketTotals): void {
   target.cost += source.cost;
   target.unpriced += source.unpriced;
   target.estimated += source.estimated;
+  if (source.costDetail) target.costDetail = sumFields(target.costDetail, source.costDetail, COST_SUM_FIELDS);
+  if (source.longContext) target.longContext = sumFields(target.longContext, source.longContext, CONTEXT_FIELDS);
+}
+
+function sumFields<K extends string>(a: Record<K, number> | undefined, b: Record<K, number>, fields: readonly K[]): Record<K, number> {
+  const sum = { ...b };
+  if (a) for (const key of fields) sum[key] += a[key];
+  return sum;
 }
 
 /** Derives the rate columns from summed totals. A cache write is input the model read fresh, so it
@@ -318,6 +359,8 @@ export function finishTotals(totals: BucketTotals): SummaryBucket {
     costUsd: totals.cost,
     unpricedRequests: totals.unpriced,
     estimatedRequests: totals.estimated,
+    ...(totals.costDetail ? { costDetail: totals.costDetail } : {}),
+    ...(totals.longContext ? { longContext: totals.longContext } : {}),
   };
 }
 
@@ -382,6 +425,8 @@ function toLine(bucket: HourBucket): string {
     unpriced: bucket.unpriced,
     estimated: bucket.estimated,
     conversations: bucket.conversations,
+    costDetail: bucket.costDetail,
+    longContext: bucket.longContext,
   }) + "\n";
 }
 
@@ -651,7 +696,9 @@ export class UsageHistory {
 
   private merge(target: Map<string, HourBucket>, bucket: HourBucket): void {
     // A legacy line is kept apart from a priced one for the same hour: only the former is priced at read time.
-    const key = bucketKey(bucket.h, bucket.p, bucket.m, bucket.purpose) + (bucket.legacy ? "\u0001legacy" : "");
+    // A legacy estimate must not reprice a late-arriving, individually priced request in the same hour.
+    const key = bucketKey(bucket.h, bucket.p, bucket.m, bucket.purpose)
+      + (bucket.legacy ? "\u0001legacy" : bucket.costDetail || bucket.longContext ? "\u0001telemetry" : "");
     const existing = target.get(key);
     let stored: HourBucket;
     if (existing) {
@@ -719,7 +766,13 @@ export class UsageHistory {
           // A line with no `cost` predates prices: keep it as legacy, to be priced when a summary reads it.
           const stored = parsed as Partial<Priced>;
           const legacy = stored.cost === undefined;
-          this.merge(this.buckets, { ...parsed, cost: stored.cost ?? 0, unpriced: stored.unpriced ?? 0, estimated: stored.estimated ?? 0, ...(legacy ? { legacy: true as const } : {}) });
+          const { costDetail, longContext, ...bucket } = parsed;
+          this.merge(this.buckets, {
+            ...bucket, cost: stored.cost ?? 0, unpriced: stored.unpriced ?? 0, estimated: stored.estimated ?? 0,
+            ...(legacy ? { legacy: true as const } : {}),
+            ...(!legacy && validCostDetail(costDetail) ? { costDetail } : {}),
+            ...(!legacy && validFields(longContext, CONTEXT_FIELDS) ? { longContext } : {}),
+          });
         }
       } catch {
         // A torn write stays behind; the neighbouring lines still count.
