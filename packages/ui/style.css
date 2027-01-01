@@ -986,7 +986,6 @@ td.c-dur[title] { cursor: help; }
 /* The cache's share and the rate ride after their figure at a set width, so the figures stay in line. */
 .cache-pill, .rate-pill { display: inline-block; margin-left: 6px; color: var(--label-2); font-size: 11px; text-align: left; white-space: nowrap; }
 .cache-pill { min-width: 6.4em; }
-.cache-pill.cache-write { min-width: 0; color: var(--label-3); }
 .rate-pill { min-width: 7.6em; }
 .requests-table td.c-dur, #models-table td.c-dur, #models-table td.c-cost { white-space: nowrap; }
 .no-usage { color: var(--label-3); }
@@ -1031,10 +1030,6 @@ pre#logbox {
 .logs-account-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 4px 12px; }
 .logs-account-row .logs-filter { margin-left: 0; }
 #logs-account-sample { flex: 1 1 100%; color: var(--label); }
-.logs-cost-detail { margin-top: 8px; }
-.logs-cost-detail summary { padding: 10px 16px; cursor: pointer; font-size: var(--fs-foot); }
-.cost-bucket { border-top: 1px solid var(--separator); }
-.cost-bucket h3 { margin: 0; padding: 10px 16px 0; font-size: var(--fs-foot); overflow-wrap: anywhere; }
 .request-cost { border-top: 1px solid var(--separator); }
 .cost-line { margin: 0; padding: 0 16px 8px; color: var(--label-2); font-size: var(--fs-cap); line-height: 1.5; white-space: normal; }
 @media (max-width: 720px) { .request-detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
