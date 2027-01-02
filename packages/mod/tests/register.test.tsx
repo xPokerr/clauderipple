@@ -184,11 +184,12 @@ function boundaries(on: On, patch: Partial<Settings> = {}, options: { config?: u
   on('prompt.fill', ($, e) => { filled.push(e.text); return { isFilled: true } })
   return { files, failWorkerLog: (value: 'read' | 'write' | null) => { logFailure = value }, registered, tools, clock, saved, storeWrites, storeReads, settingsRequests, router: () => router, remote: (value: ModSettingsSnapshot) => { router = value }, offline: (value: boolean) => { offline = value }, conflict: (value: Settings) => { conflict = value }, alwaysConflict: (value: boolean) => { alwaysConflict = value }, toasts, logs, panes, submitted, contexts, filled, processes, language: () => resolvedLanguage, setLanguage: (value: unknown) => { hostLanguage = value }, setModel: (id: string) => { model = id }, setPercent: (value: number) => { percent = value } }
 }
-function http(on: On, exhausted = false, config: unknown = CONFIG, zen?: (input: { url: string; init?: { body?: string; headers?: Readonly<Record<string, string>> } }) => void) {
+function http(on: On, exhausted = false, config: unknown = CONFIG, zen?: (input: { url: string; init?: { body?: string; headers?: Readonly<Record<string, string>> } }) => void, requests?: (url: string) => { ok: boolean; status: number; headers: Record<string, string>; text: string }) {
   const urls: string[] = []
   on('http.fetch', ($, e, next) => {
     if (e.url.endsWith('/api/mod-settings')) return next(e)
     urls.push(e.url)
+    if (requests && e.url.includes('/api/requests?')) return { value: requests(e.url) }
     if (e.url === 'https://opencode.ai/zen/v1/systemone' && zen) {
       zen({ url: e.url, init: { headers: e.init?.headers, body: jsonBody(e.init?.body) } })
       return { value: { ok: true, status: 200, headers: {}, text: JSON.stringify({ model: 'jev-1.13', answers: { effort: { choice: 'high', confidence: 0.95 } }, usage: { input_tokens: 50, output_tokens: 10 } }) } }
@@ -198,6 +199,31 @@ function http(on: On, exhausted = false, config: unknown = CONFIG, zen?: (input:
   })
   return urls
 }
+test('a failed global Logs request does not clear a confirmed dev badge', async ($, on) => {
+  boundaries(on)
+  let build = false
+  let global = 0
+  let failSession = false
+  on('state.set', { plugin: 'ripple', key: 'developmentBuild' }, ($, e, next) => {
+    build = e.value === true
+    return next(e)
+  })
+  http(on, false, CONFIG, undefined, url => {
+    const own = new URL(url).searchParams.has('session')
+    if (!own) global++
+    const ok = own && !failSession
+    return { ok, status: ok ? 200 : 503, headers: {}, text: '{"developmentBuild":true,"requests":[]}' }
+  })
+  await start($)
+  await $.command.run({ command: 'ripple', args: 'log' } as never)
+  expect(global).toBe(1)
+  expect(build).toBe(true)
+  failSession = true
+  await $.command.run({ command: 'ripple', args: 'log' } as never)
+  await $.command.run({ command: 'ripple', args: 'log' } as never)
+  expect(build).toBe(false)
+})
+
 function judgeStub(on: On, text = '{"domain":"general","level":"light","effort":"low","sure":0.9,"why":"small rename"}') {
   const calls: ModelCompleteRequest[] = []
   on('model.complete', ($, e) => { calls.push(e); return { value: { isAnswered: true, text, usage: USAGE } } })

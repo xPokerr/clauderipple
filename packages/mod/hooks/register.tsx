@@ -795,13 +795,19 @@ async function refreshRouter($: EngineInterface): Promise<void> {
     // pane's cards read the router's worker turns from it (agent-live.ts).
     const hidden = !open && await read($, bandHidden)
     if (hidden && !(await read($, agents)).some(a => a.state === 'running') && !Object.keys(await read($, agentLive)).length) { await setNotice($, null); return }
-    const own = await $.http.fetch(`${admin}/api/requests?kind=messages&n=${hidden ? 1 : open ? 60 : 20}&session=${encodeURIComponent(session)}`)
-    if (!own.ok) throw new Error(t(language, 'commands.routerHttp', { status: own.status }))
-    const answer: unknown = JSON.parse(own.text)
-    await followAgentLive($, answer)
-    if (hidden) { await setNotice($, null); return }
+    let answer: unknown
+    try {
+      const own = await $.http.fetch(`${admin}/api/requests?kind=messages&n=${hidden ? 1 : open ? 60 : 20}&session=${encodeURIComponent(session)}`)
+      if (!own.ok) throw new Error(t(language, 'commands.routerHttp', { status: own.status }))
+      answer = JSON.parse(own.text)
+    } catch (error) {
+      if (await read($, developmentBuild)) await update($, developmentBuild, () => false)
+      throw error
+    }
     const build = object(answer).developmentBuild === true
     if (build !== await read($, developmentBuild)) await update($, developmentBuild, () => build)
+    await followAgentLive($, answer)
+    if (hidden) { await setNotice($, null); return }
     const mine = (object(answer).requests ?? []) as StatusRequest[]
     // The Antigravity agent's current step in this chat's running turn, written only when it changes:
     // each write redraws the band.
@@ -825,7 +831,6 @@ async function refreshRouter($: EngineInterface): Promise<void> {
     const rows = shown.map(record => ({ ...record, mine: record.session === session }))
     if (JSON.stringify(rows) !== JSON.stringify(await read($, requests))) await update($, requests, () => rows)
   } catch (error) {
-    if (await read($, developmentBuild)) await update($, developmentBuild, () => false)
     await setNotice($, 'down')
     await report($, 'router poll', error)
   } finally { polling = false }
