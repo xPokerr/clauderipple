@@ -40,7 +40,7 @@ import { forwardCompatibleHeader, resolveCompatibleCaps, sanitizeForCompatible }
 import { applyIdentityToAnthropicBody, promptAdditions } from "./identity.ts";
 import { anthropicServerToolBackend, webPluginBackend, webSearchBlocks, webSearchErrorBlocks, webSearchMessage, webSearchQuery, webSearchSse, type WebSearchQuery } from "./websearch.ts";
 import { classify, CredentialPool, pinnedCredential, retryAfterMs, ThreadAffinity, type Credential } from "./pool.ts";
-import { PRESETS, presetUserAgent, withDefaultUserAgent } from "./presets.ts";
+import { PRESETS, VERCEL_TOKEN_PASS, presetUserAgent, withDefaultUserAgent } from "./presets.ts";
 import { ChatGptAdapter, type ChatGptAccountStatus, type ImageRequest, type ImageResult } from "./providers/chatgpt/index.ts";
 import { OpenAiCompatibleAdapter } from "./providers/openai/index.ts";
 import { GoogleAdapter, googleKeyRejected, type GoogleAccountStatus } from "./providers/google/index.ts";
@@ -2554,6 +2554,8 @@ export class Proxy {
           const sanitized = sanitizeForCompatible(json, compatCaps);
           json = sanitized.json;
           compatChanges = sanitized.changes;
+          // A standard gateway key must not fall through to metered providers after Token Pass runs out.
+          if (preset?.id === VERCEL_TOKEN_PASS) json.providerOptions = { gateway: { only: ["token-pass"] } };
           // The upstream would otherwise read Claude Code's own system prompt and answer that it is
           // Claude. After sanitizing, so the effort named is the one the provider actually receives.
           applyIdentityToAnthropicBody(json, {

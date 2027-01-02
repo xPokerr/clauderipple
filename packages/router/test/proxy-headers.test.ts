@@ -194,6 +194,16 @@ test("an x-api-key provider never receives the caller's authorization header", a
   assert.equal(seen.authorization, undefined);
 });
 
+test("Vercel Token Pass replaces caller routing options instead of falling back to other providers", async () => {
+  const result = await roundTrip({ "x-api-key": "provider-key" }, OK_REPLY, {
+    provider: { preset: "vercel-token-pass" },
+    body: { providerOptions: { gateway: { only: ["other"], order: ["other"] } } },
+  });
+  assert.equal(result.clientStatus, 200);
+  assert.equal(result.seen["x-api-key"], "provider-key");
+  assert.deepEqual(result.seenBody.providerOptions, { gateway: { only: ["token-pass"] } });
+});
+
 test("a bearer provider never receives the caller's x-api-key header", async () => {
   const seen = await forwardedHeaders({ authorization: "Bearer PROVIDER-KEY" });
   assert.equal(seen.authorization, "Bearer PROVIDER-KEY");

@@ -60,6 +60,7 @@ async function withAdmin(
     observedClaudeCodeAuth?: ObservedClaudeCodeAuth;
     claudeCodeCredentialReaders?: NonNullable<AdminDeps["claudeCodeCredentialReaders"]>;
     probeFetch?: (url: string, init: RequestInit) => Promise<Response>;
+    probeModelFetch?: NonNullable<AdminDeps["probeModelFetch"]>;
     measureFetch?: (url: string, init: RequestInit) => Promise<Response>;
     modelCatalog?: () => Promise<unknown>;
     modelScoresFetch?: typeof fetch;
@@ -1996,6 +1997,32 @@ test("POST /api/providers/probe rejects an incomplete native Anthropic request",
     assert.equal(res.status, 400);
     assert.match((await res.json() as { error: string }).error, /apiKey/);
   });
+});
+
+test("Vercel Token Pass checks credentials by counting tokens, without generating a reply", async () => {
+  const preset = PRESETS.find(entry => entry.id === "vercel-token-pass")!;
+  const key = "fixture-token-pass-key";
+  let calls = 0;
+  await withAdmin(makeCfg(), async ({ port }) => {
+    const request = () => fetch(`${base()}:${port}/api/providers/probe`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: preset.kind, preset: preset.id, url: preset.anthropicBaseUrl, headers: { "x-api-key": key } }),
+    });
+    assert.deepEqual(await (await request()).json(), { ok: true, auth: "ok", models: [] });
+    const refused = await (await request()).json() as { ok: boolean; auth: string; error: string };
+    assert.equal(refused.ok, false);
+    assert.equal(refused.auth, "bad-key");
+    assert.ok(!refused.error.includes(key));
+  }, { probeModelFetch: async (url, init) => {
+    assert.equal(url, "https://ai-gateway.vercel.sh/v1/messages/count_tokens");
+    assert.equal(init.method, "POST");
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get("x-api-key"), key);
+    assert.equal(headers.get("anthropic-version"), "2023-06-01");
+    assert.deepEqual(JSON.parse(String(init.body)), { model: preset.fallbackModels[0]!.id, messages: [{ role: "user", content: "hi" }] });
+    return ++calls === 1 ? Response.json({ input_tokens: 4 }) : Response.json({ error: `invalid key: ${key}` }, { status: 401 });
+  } });
+  assert.equal(calls, 2);
 });
 
 test("POST /api/providers/probe discovers models then accepts model-validation errors", async () => {

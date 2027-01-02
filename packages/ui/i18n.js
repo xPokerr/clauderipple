@@ -2,6 +2,7 @@
 
 const I18N = {
   ko: {
+    "providers.tokenPassKey": "Token Pass 전용 키 만들기",
     "quota.creditsBalance": "남은 크레딧 {balance}", "quota.creditsUnlimited": "크레딧 무제한",
     "logs.recentFailed": "최근 실패 요청", "logs.failedEmpty": "실패한 요청이 없습니다.", "logs.expandRequests": "펼치기", "logs.collapseRequests": "접기",
     "quota.remainingLine": "{window} {percent}% 남음", "quota.showUsed": "사용량으로 보기", "quota.showRemaining": "남은 한도로 보기",
@@ -338,6 +339,7 @@ const I18N = {
     "mod.modeRemoveConfirm": "‘{name}’ 모드를 삭제하시겠습니까?",
   },
   en: {
+    "providers.tokenPassKey": "Create a Token Pass-only key",
     "quota.creditsBalance": "{balance} credits remaining", "quota.creditsUnlimited": "Unlimited credits",
     "logs.recentFailed": "Recent failed requests", "logs.failedEmpty": "No failed requests yet.", "logs.expandRequests": "Expand", "logs.collapseRequests": "Collapse",
     "quota.remainingLine": "{window} {percent}% remaining", "quota.showUsed": "Show usage", "quota.showRemaining": "Show remaining limits",
@@ -674,6 +676,7 @@ const I18N = {
     "mod.modeRemoveConfirm": "Delete the mode “{name}”?",
   },
   zh: {
+    "providers.tokenPassKey": "创建仅限 Token Pass 的密钥",
     "quota.creditsBalance": "剩余积分 {balance}", "quota.creditsUnlimited": "积分不限",
     "logs.recentFailed": "最近失败的请求", "logs.failedEmpty": "暂无失败的请求。", "logs.expandRequests": "展开", "logs.collapseRequests": "收起",
     "quota.remainingLine": "{window} 剩余 {percent}%", "quota.showUsed": "显示用量", "quota.showRemaining": "显示剩余额度",
@@ -1319,6 +1322,7 @@ const I18N = {
     "mod.modeRemoveConfirm": "要删除模式“{name}”吗？",
   },
   ja: {
+    "providers.tokenPassKey": "Token Pass 専用キーを作成",
     "quota.creditsBalance": "残りクレジット {balance}", "quota.creditsUnlimited": "クレジット無制限",
     "logs.recentFailed": "最近失敗したリクエスト", "logs.failedEmpty": "失敗したリクエストはありません。", "logs.expandRequests": "展開", "logs.collapseRequests": "折りたたむ",
     "quota.remainingLine": "{window} 残り {percent}%", "quota.showUsed": "使用量を表示", "quota.showRemaining": "残りの上限を表示",
@@ -1964,6 +1968,7 @@ const I18N = {
     "mod.modeRemoveConfirm": "モード「{name}」を削除しますか？",
   },
   es: {
+    "providers.tokenPassKey": "Crear una clave exclusiva de Token Pass",
     "quota.creditsBalance": "{balance} créditos restantes", "quota.creditsUnlimited": "Créditos ilimitados",
     "logs.recentFailed": "Solicitudes fallidas recientes", "logs.failedEmpty": "Aún no hay solicitudes fallidas.", "logs.expandRequests": "Expandir", "logs.collapseRequests": "Contraer",
     "quota.remainingLine": "{window} {percent}% restante", "quota.showUsed": "Mostrar uso", "quota.showRemaining": "Mostrar límites restantes",
@@ -2609,6 +2614,7 @@ const I18N = {
     "mod.modeRemoveConfirm": "¿Quieres eliminar el modo «{name}»?",
   },
   pt: {
+    "providers.tokenPassKey": "Criar uma chave exclusiva do Token Pass",
     "quota.creditsBalance": "{balance} créditos restantes", "quota.creditsUnlimited": "Créditos ilimitados",
     "logs.recentFailed": "Requisições recentes com falha", "logs.failedEmpty": "Nenhuma requisição com falha.", "logs.expandRequests": "Expandir", "logs.collapseRequests": "Recolher",
     "quota.remainingLine": "{window} {percent}% restante", "quota.showUsed": "Mostrar uso", "quota.showRemaining": "Mostrar limites restantes",
@@ -3254,6 +3260,7 @@ const I18N = {
     "mod.modeRemoveConfirm": "Deseja excluir o modo “{name}”?",
   },
   fr: {
+    "providers.tokenPassKey": "Créer une clé réservée à Token Pass",
     "quota.creditsBalance": "Crédits restants : {balance}", "quota.creditsUnlimited": "Crédits illimités",
     "logs.recentFailed": "Dernières requêtes ayant échoué", "logs.failedEmpty": "Aucune requête n’a échoué pour l’instant.", "logs.expandRequests": "Développer", "logs.collapseRequests": "Réduire",
     "quota.remainingLine": "{window} {percent} % restant", "quota.showUsed": "Afficher la consommation", "quota.showRemaining": "Afficher les limites restantes",

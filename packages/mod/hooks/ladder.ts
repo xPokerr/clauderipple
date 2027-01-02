@@ -71,7 +71,7 @@ export function billingOf(provider: { type?: string; auth?: string; preset?: str
   if (provider.type === 'chatgpt') return 'subscription'
   if (provider.type === 'anthropic') return provider.auth === 'api-key' ? 'payg' : 'subscription'
   if (provider.type === 'google') return provider.auth === 'antigravity' ? 'subscription' : 'payg'
-  if (provider.preset === 'opencode-go') return 'subscription'
+  if (provider.preset === 'opencode-go' || provider.preset === 'vercel-token-pass') return 'subscription'
   // A monthly plan with five-hour and weekly caps, like OpenCode Go.
   if (provider.type === 'command-code') return 'subscription'
   if (provider.preset === 'ollama' || provider.preset === 'lmstudio') return 'free'
