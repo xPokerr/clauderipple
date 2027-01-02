@@ -93,6 +93,24 @@ test("a denied desktop wrap-up is not exposed as a question or alert", async t =
   assert.ok(f.alerts.every(alert => !JSON.stringify(alert).includes("Continue?")));
 });
 
+test("a background turn with a denied wrap-up does not push the previous question again", async t => {
+  const question = { kind: "question", ask: "Restart the router?", blocked: true };
+  const f = fixture(t, { tail: [wrapUp(question), wrapResult(), done] });
+  await f.poll();
+  f.advance(); f.setStatus("idle");
+  await f.poll();
+  assert.deepEqual(f.alerts.map(a => a.body), [question]);
+
+  f.write([spoken("worker", "<task-notification>A worker finished.</task-notification>")]);
+  f.advance(); f.setStatus("busy");
+  await f.poll();
+  f.write([wrapUp({ ask: "Run the tests?", blocked: true }, "denied"), wrapResult("denied", true), done]);
+  f.advance(); f.setStatus("idle");
+  await f.poll();
+  assert.deepEqual(f.alerts.map(a => a.body), [question, { kind: "result", ok: true }]);
+  assert.notEqual(f.listed().attention?.reason, "question");
+});
+
 test("a Mac turn that closed on a wrap_up question pushes the question, not that it finished", async t => {
   const f = fixture(t, { tail: [wrapUp({ recap: "Found the leak.", ask: "Run the tests now?", blocked: true }), wrapResult(), done] });
   await f.poll();
@@ -261,6 +279,13 @@ test("a bridged turn's result event is pushed as its question", async t => {
   assert.deepEqual(f.sessions.pushEvent(bridgeId, { kind: "result", ok: true }), { kind: "question", ask: "Fix it now?", blocked: true });
   const plain = { kind: "result" as const, ok: true };
   assert.deepEqual(f.sessions.pushEvent("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", plain), plain, "a session the app does not own is untouched");
+  fs.appendFileSync(f.file, [
+    bridgeLine(spoken("worker", "<task-notification>A worker finished.</task-notification>")),
+    bridgeLine(wrapUp({ ask: "Run the tests?", blocked: true }, "denied")),
+    bridgeLine(wrapResult("denied", true)),
+    bridgeLine(done),
+  ].join(""));
+  assert.deepEqual(f.sessions.pushEvent(bridgeId, plain), plain, "the latest turn has no accepted question");
 });
 
 test("the question push says what it is and carries the ask in the person's words", () => {

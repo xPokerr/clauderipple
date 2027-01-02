@@ -4154,7 +4154,7 @@ export const register: Register = on => {
     const waiting = run.waitId && (e.background_tasks?.some(task => task.id === run.waitId) ||
       e.session_crons?.some(job => job.id === run.waitId || (!job.recurring && job.prompt === run.waitId)))
     const stop = onStop(run, await $.clock.now(), !!waiting, persistentWorked)
-    await update($, persistent, current => current?.startedAt === run.startedAt ? stop.run : current)
+    await update($, persistent, current => current?.startedAt === run.startedAt && current.doneTurn === run.doneTurn ? stop.run : current)
     if (stop.block === undefined) return result
     persistentWorked = false
     return { ...result, block: stop.block }
@@ -4425,6 +4425,10 @@ export const register: Register = on => {
     if (!e.agentId) {
       const epoch = retireQueue()
       currentTurn = e.turnId
+      // A wake-up is a new main turn, not a new request budget.
+      await update($, persistent, run => run && run.doneTurn !== e.turnId && (run.done || run.waitId)
+        ? { ...run, done: false, doneTurn: undefined, needsUser: undefined, waitId: undefined, endedAt: undefined, lastStop: undefined }
+        : run)
       stopTail.end()
       currentTurnAt = await $.clock.now()
       try { await watchQueue($, e.turnId, currentTurnAt, epoch) } catch { /* optional */ }

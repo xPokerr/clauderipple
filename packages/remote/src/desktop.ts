@@ -1630,10 +1630,9 @@ export class DesktopSessions {
     } finally { fs.closeSync(fd); }
   }
 
-  /** The wrap_up a Claude app turn closed with, from the tail window: the last one the model made
-   * that succeeded after the person's own last message. Null when that turn left none (or the window holds none),
-   * which is also what a window holding only the person's new message reads as. */
-  wrapUp(id: string): TurnWrapUp | null {
+  /** The last successful wrap_up in the tail window. The board keeps unread history after a
+   * background notification; completion alerts and status must only use the latest main turn. */
+  wrapUp(id: string, scope: "history" | "turn" = "history"): TurnWrapUp | null {
     const source = this.sources.get(id);
     if (!source) return null;
     let fd: number;
@@ -1641,9 +1640,14 @@ export class DesktopSessions {
     try {
       const calls = new Map<string, TurnWrapUp>();
       const accepted = new Set<string>();
+      let ended = false;
       for (const r of this.recentLines(fd)) {
-        if (humanPrompt(r)) { calls.clear(); accepted.clear(); continue; }
-        if (r.isSidechain === true) continue;
+        if (scope === "turn") {
+          // A delivered task notification is a prompt; a queued attachment is not. A final
+          // assistant message alone is not a hard boundary: Stop may still continue that turn.
+          if (prompt(r) || (ended && r.type === "assistant")) { calls.clear(); accepted.clear(); ended = false; }
+          if (r.type !== "assistant" && turnStep(r) === false) ended = true;
+        } else if (humanPrompt(r)) { calls.clear(); accepted.clear(); }
         const content = object(r.message)?.content;
         const blocks = Array.isArray(content) ? content : [];
         for (const value of blocks) {
