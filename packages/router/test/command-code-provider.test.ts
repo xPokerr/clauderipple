@@ -345,7 +345,8 @@ setInterval(() => {}, 1000);
     body: JSON.stringify({ model, stream: true, messages: [{ role: "user", content: "hi" }], ...extra }),
   });
   const trackPids = async () => {
-    for (const pid of (await readFile(pidFile, "utf8")).split("\n").filter(Boolean).map(Number)) {
+    // A run that was already cleaned up leaves no pid file; there is nothing left to kill then.
+    for (const pid of (await readFile(pidFile, "utf8").catch(() => "")).split("\n").filter(Boolean).map(Number)) {
       if (!grandchildren.includes(pid)) grandchildren.push(pid);
     }
   };
