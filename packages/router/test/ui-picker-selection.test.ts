@@ -1273,21 +1273,34 @@ class OrderNode {
   readonly doc: { activeElement: OrderNode | null };
   readonly tag: string;
   readonly attrs: Record<string, unknown>;
-  readonly disabled: boolean;
+  value = 0;
+  offsetHeight = 41;
+  style = { translate: '' };
+  classes = new Set<string>();
+  classList = { add: (...names: string[]) => names.forEach(name => this.classes.add(name)), remove: (...names: string[]) => names.forEach(name => this.classes.delete(name)) };
+  capture: number | null = null;
   constructor(doc: { activeElement: OrderNode | null }, tag: string, attrs: Record<string, unknown> = {}, children: (OrderNode | null)[] = []) {
     this.doc = doc; this.tag = tag; this.attrs = attrs;
-    this.disabled = attrs.disabled !== undefined;
+    this.value = Number(attrs.value ?? 0);
     this.append(...children);
   }
   append(...nodes: (OrderNode | null)[]) { for (const node of nodes) if (node) { node.parent = this; this.children.push(node); } }
   replaceChildren(...nodes: OrderNode[]) { for (const child of this.children) child.parent = null; this.children = []; this.append(...nodes); }
-  get childElementCount() { return this.children.length; }
+  get firstElementChild() { return this.children[0]; }
+  get parentElement() { return this.parent; }
   getAttribute(name: string) { const value = this.attrs[name]; return value === undefined ? null : String(value); }
+  setAttribute(name: string, value: string) { this.attrs[name] = value; }
   contains(node: OrderNode | null): boolean { for (let at = node; at; at = at.parent) if (at === this) return true; return false; }
   all(): OrderNode[] { return [this, ...this.children.flatMap(child => child.all())]; }
   querySelector(selector: string) { const key = /\[data-key="(.+)"\]/.exec(selector)?.[1]; return this.all().find(node => node !== this && node.attrs['data-key'] === key) ?? null; }
+  getBoundingClientRect() { return { top: 100, bottom: 400 }; }
+  setPointerCapture(id: number) { this.capture = id; }
+  hasPointerCapture(id: number) { return this.capture === id; }
+  releasePointerCapture() { this.capture = null; }
   focus() { this.doc.activeElement = this; }
-  click() { (this.attrs.onclick as () => void)(); }
+  fire(name: string, extra: Record<string, unknown> = {}) {
+    (this.attrs[`on${name}`] as (event: unknown) => void)({ currentTarget: this, target: this, preventDefault() {}, ...extra });
+  }
 }
 function orderCardHarness(extraModels: string[]) {
   const doc = { activeElement: null as OrderNode | null };
@@ -1296,12 +1309,15 @@ function orderCardHarness(extraModels: string[]) {
       providers: { g: { models: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] }, claude: { models: [{ id: 'claude-opus-5-5' }] } },
       cli: { extraModels: extraModels.map(model => ({ model, name: model.toUpperCase() })) },
     },
-    saves: [] as (boolean | undefined)[], card: new OrderNode(doc, 'section'), box: new OrderNode(doc, 'ol'),
+    saves: [] as (boolean | undefined)[], card: new OrderNode(doc, 'section'), box: new OrderNode(doc, 'ol'), live: { textContent: '' },
   };
   const ui = new Function('h', 'document', 'el', `
-    let currentConfig = h.config;
+    let currentConfig = h.config, pickerOrderDrag = null;
     const claudeModels = [{ id: 'claude-opus-5-5' }];
-    const $ = selector => selector === '#client-picker-order-card' ? h.card : h.box;
+    const $ = selector => ({'#client-picker-order-card': h.card, '#client-picker-order': h.box, '#client-picker-order-status': h.live})[selector];
+    const window = { addEventListener() {}, matchMedia: () => ({ matches: true }), innerHeight: 700 };
+    const cancelAnimationFrame = () => {};
+    const pickerModeOn = () => true;
     const t = (key, vars) => vars ? key + ':' + vars.name : key, CSS = { escape: value => value };
     const providerLabel = name => name, providerDisplayName = name => name;
     const groupedModels = config => Object.entries(config.providers).map(([name, p]) => ({ name, models: p.models }));
@@ -1310,8 +1326,8 @@ function orderCardHarness(extraModels: string[]) {
     ${dashboardBlock('// The order the app picker lists the added models in', '// Claude Code picks these')}
     return { render: enabled => renderClientPickerOrder(enabled), pending: () => pickerOrderPending, drop: () => { pickerOrderPending = null; } };
   `)(h, doc, (tag: string, attrs?: Record<string, unknown>, children?: (OrderNode | null)[]) => new OrderNode(doc, tag, attrs, children)) as { render(enabled: boolean): void; pending(): string[] | null; drop(): void };
-  const names = () => h.box.children.map(item => item.children[0]!.children[0]!.attrs.text);
-  const button = (label: string) => h.box.all().find(node => node.tag === 'button' && node.attrs['aria-label'] === label)!;
+  const names = () => h.box.children.map(item => item.children[1]!.children[0]!.attrs.text);
+  const button = (id: string) => h.box.querySelector(`[data-key="${id}"]`)!;
   return { h, doc, ui, names, button };
 }
 
@@ -1320,8 +1336,8 @@ test('the order card lists the added models only, and one model has no order to 
   card.ui.render(true);
   assert.equal(card.h.card.hidden, false);
   assert.deepEqual(card.names(), ['A', 'B', 'C'], 'a Claude model the app lists itself keeps its own place there');
-  assert.equal(card.button('slots.pickerMoveUp:A').disabled, true);
-  assert.equal(card.button('slots.pickerMoveDown:C').disabled, true);
+  assert.equal(card.h.box.all().filter(node => node.tag === 'button').length, 3);
+  assert.equal(card.button('a').getAttribute('aria-describedby'), 'client-picker-order-keys');
   card.ui.render(false);
   assert.equal(card.h.card.hidden, true, 'picker mode off');
   const single = orderCardHarness(['claude-opus-5-5', 'a']);
@@ -1329,24 +1345,51 @@ test('the order card lists the added models only, and one model has no order to 
   assert.equal(single.h.card.hidden, true);
 });
 
-test('a move shows the new order at once, saves it as a reorder only, and focus stays on the moved row', () => {
+test('pointer reorder previews crossings without saving and keeps focus through a failed save', () => {
   const card = orderCardHarness(['a', 'b', 'c']);
   card.ui.render(true);
-  card.button('slots.pickerMoveDown:A').click();
-  assert.deepEqual(card.names(), ['B', 'A', 'C']);
-  assert.deepEqual(card.ui.pending(), ['b', 'a', 'c']);
+  const [a, b, c] = card.h.box.children;
+  const pointer = { pointerId: 7, pointerType: 'mouse', isPrimary: true, button: 0 };
+  a!.fire('pointerdown', { ...pointer, clientY: 120 });
+  a!.fire('pointermove', { ...pointer, clientY: 202 });
+  assert.deepEqual([a!.value, b!.value, c!.value], [3, 1, 2]);
+  assert.equal(b!.style.translate, '0 -41px');
+  assert.deepEqual(card.h.saves, [], 'crossing rows does not save');
+  card.h.config.cli.extraModels[0]!.name = 'A renamed';
+  card.ui.render(true);
+  assert.equal(card.h.box.firstElementChild, a, 'a poll leaves the held row in place');
+  a!.fire('pointerup', pointer);
+  assert.deepEqual(card.names(), ['B', 'C', 'A renamed']);
+  assert.deepEqual(card.ui.pending(), ['b', 'c', 'a']);
   assert.deepEqual(card.h.saves, [false], 'a reorder leaves the ticks alone');
-  assert.equal(card.doc.activeElement, card.button('slots.pickerMoveDown:A'));
-  // At the end of the list the arrow that was pressed is disabled; focus moves to the other one.
-  card.button('slots.pickerMoveDown:A').click();
-  assert.deepEqual(card.names(), ['B', 'C', 'A']);
-  assert.equal(card.doc.activeElement, card.button('slots.pickerMoveUp:A'));
-  // A failed save puts the stored order back; focus stays on A's arrows through that rebuild —
-  // on the one still usable now that A is first again.
+  assert.equal(card.doc.activeElement, card.button('a'));
   card.ui.drop();
   card.ui.render(true);
-  assert.deepEqual(card.names(), ['A', 'B', 'C']);
-  assert.equal(card.doc.activeElement, card.button('slots.pickerMoveDown:A'));
+  assert.deepEqual(card.names(), ['A renamed', 'B', 'C']);
+  assert.equal(card.doc.activeElement, card.button('a'));
+});
+
+test('keyboard pickup can cancel or drop; removing a model mid-drag cancels', () => {
+  const card = orderCardHarness(['a', 'b', 'c']);
+  card.ui.render(true);
+  const a = card.button('a');
+  a.focus();
+  a.fire('click', { detail: 0 });
+  a.fire('keydown', { key: 'ArrowDown' });
+  assert.deepEqual(card.h.box.children.map(node => node.value), [2, 1, 3]);
+  a.fire('keydown', { key: 'Escape' });
+  assert.deepEqual(card.h.box.children.map(node => node.value), [1, 2, 3]);
+  assert.deepEqual(card.h.saves, []);
+  a.fire('click', { detail: 0 });
+  a.fire('keydown', { key: 'ArrowDown' });
+  a.fire('click', { detail: 0 });
+  assert.deepEqual(card.names(), ['B', 'A', 'C']);
+  assert.equal(card.doc.activeElement, card.button('a'));
+  card.button('a').fire('click', { detail: 0 });
+  card.h.config.cli.extraModels.pop();
+  card.ui.render(true);
+  assert.deepEqual(card.names(), ['B', 'A']);
+  assert.deepEqual(card.h.saves, [false]);
 });
 
 test('a tick saved with no reorder waiting keeps an order another window stored meanwhile', async () => {
