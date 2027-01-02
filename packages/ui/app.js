@@ -351,6 +351,7 @@ let connProbe; // undefined: not asked yet; null: asked and failed
 /** Set after a successful switch, so the reopen-Claude note stays until the page is left. */
 let directSwitched = false;
 let pickerBusy = false;
+let pickerOrderDrag = null;
 let probeStates = new Map();
 let chatgptLoginBusy = false;
 let chatgptLoginMessage = "";
@@ -401,6 +402,7 @@ function svgIcon(viewBox, paths, cls) {
 function chevronIcon() { return svgIcon("0 0 8 13", ["M1.5 1.5l5 5-5 5"], "chevron"); }
 
 function showView(name) {
+  if (name !== "clients") finishPickerOrder(false, true);
   if (name !== "phone") { phoneGeneration++; hidePhoneQr(); }
   for (const button of $all(".nav-btn")) {
     const active = button.dataset.view === name;
@@ -1733,9 +1735,108 @@ function renderClientPickerModels(enabled) {
 // The order the app picker lists the added models in: it shows them after Claude's own, in the
 // order `cli.extraModels` stores them (picker.ts appends them as stored). A reorder not yet saved is
 // `pickerOrderPending`; the list shows it at once, and the save that carries it clears it.
-let pickerOrderDrawnFor = { key: null };
+let pickerOrderDrawnFor = null;
 let pickerOrderPending = null;
-let pickerOrderFocus = null;
+
+function announcePickerOrder(drag, key) {
+  $("#client-picker-order-status").textContent = t(key, { name: drag.name, position: drag.to + 1, total: drag.rows.length });
+}
+function startPickerOrder(event, row, byPointer) {
+  if (pickerOrderDrag) return;
+  const item = event.currentTarget;
+  const li = byPointer ? item : item.parentElement;
+  const handle = li.firstElementChild;
+  // Leave touch scrolling alone everywhere except the handle.
+  if (byPointer && (!event.isPrimary || event.button !== 0 || event.ctrlKey ||
+    (event.pointerType === "touch" && !handle.contains(event.target)))) return;
+  const box = li.parentElement;
+  const rows = Array.from(box.children);
+  const from = rows.indexOf(li);
+  const drag = pickerOrderDrag = {
+    box, rows, li, handle, name: row.name, ids: rows.map((node) => node.firstElementChild.getAttribute("data-key")),
+    from, to: from, step: li.offsetHeight, pointer: byPointer ? event.pointerId : null,
+    y: event.clientY, anchor: event.clientY - box.getBoundingClientRect().top, events: new AbortController(),
+    bottomBar: window.matchMedia("(max-width: 720px)").matches ? $(".sidebar") : null,
+  };
+  if (byPointer) {
+    event.preventDefault();
+    li.setPointerCapture(event.pointerId);
+    handle.focus({ preventScroll: true });
+    li.classList.add("po-tracking");
+  }
+  window.addEventListener("resize", () => finishPickerOrder(false, true), { signal: drag.events.signal });
+  box.classList.add("po-active");
+  li.classList.add("po-lifted");
+  handle.setAttribute("aria-pressed", "true");
+  announcePickerOrder(drag, "slots.pickerOrderPosition");
+}
+function drawPickerOrder(drag, target, dy) {
+  drag.li.style.translate = `0 ${dy}px`;
+  if (drag.to === target) return;
+  drag.to = target;
+  drag.rows.forEach((node, i) => {
+    const shift = drag.from < i && i <= target ? -1 : target <= i && i < drag.from ? 1 : 0;
+    if (node !== drag.li) node.style.translate = shift ? `0 ${shift * drag.step}px` : "";
+    node.value = 1 + (node === drag.li ? target : i + shift);
+  });
+  announcePickerOrder(drag, "slots.pickerOrderPosition");
+}
+function trackPickerOrder(drag) {
+  const rect = drag.box.getBoundingClientRect();
+  const min = -drag.from;
+  const max = drag.rows.length - 1 - drag.from;
+  const dy = Math.max((min - 1 / 3) * drag.step, Math.min((max + 1 / 3) * drag.step, drag.y - rect.top - drag.anchor));
+  drawPickerOrder(drag, drag.from + Math.max(min, Math.min(max, Math.round(dy / drag.step))), dy);
+  if (drag.frame) return;
+  const edge = 48;
+  const bottom = drag.bottomBar?.getBoundingClientRect().top ?? window.innerHeight;
+  const speed = drag.y < edge && rect.top < drag.y ? Math.max(-14, (drag.y - edge) / 3)
+    : drag.y > bottom - edge && rect.bottom > Math.min(drag.y, bottom) ? Math.min(14, (drag.y - bottom + edge) / 3) : 0;
+  if (speed) drag.frame = requestAnimationFrame(() => {
+    drag.frame = 0;
+    const before = window.scrollY;
+    window.scrollBy(0, speed);
+    if (window.scrollY !== before) trackPickerOrder(drag);
+  });
+}
+function clearPickerOrderDrag(drag) {
+  pickerOrderDrag = null;
+  drag.events.abort();
+  cancelAnimationFrame(drag.frame);
+  clearTimeout(drag.timer);
+  if (drag.pointer !== null && drag.li.hasPointerCapture(drag.pointer)) drag.li.releasePointerCapture(drag.pointer);
+  drag.box.classList.remove("po-active");
+  drag.li.classList.remove("po-tracking", "po-lifted", "po-settling");
+  drag.handle.setAttribute("aria-pressed", "false");
+  drag.rows.forEach((node, i) => { node.style.translate = ""; node.value = i + 1; });
+}
+function finishPickerOrder(commit, immediate = false) {
+  const drag = pickerOrderDrag;
+  if (!drag) return;
+  if (drag.settling) {
+    if (immediate) drag.settling();
+    return;
+  }
+  cancelAnimationFrame(drag.frame);
+  clearTimeout(drag.timer);
+  drag.li.classList.remove("po-tracking", "po-lifted");
+  drag.li.classList.add("po-settling");
+  const target = commit ? drag.to : drag.from;
+  drawPickerOrder(drag, target, (target - drag.from) * drag.step);
+  announcePickerOrder(drag, commit ? "slots.pickerOrderDropped" : "slots.pickerOrderCancelled");
+  drag.settling = () => {
+    clearPickerOrderDrag(drag);
+    const changed = target !== drag.from;
+    if (changed) {
+      drag.ids.splice(target, 0, drag.ids.splice(drag.from, 1)[0]);
+      pickerOrderPending = drag.ids;
+    }
+    renderClientPickerOrder(pickerModeOn());
+    if (changed) void saveClientPickerModels(false);
+  };
+  if (immediate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) drag.settling();
+  else drag.timer = setTimeout(drag.settling, 180);
+}
 /** The added models in picker order. Claude's own ids are left out: those keep their own place there. */
 function pickerOrderIds() {
   const native = new Set(claudeModels.map((model) => model.id));
@@ -1746,9 +1847,15 @@ function pickerOrderIds() {
 function renderClientPickerOrder(enabled) {
   const card = $("#client-picker-order-card");
   const ids = enabled && currentConfig ? pickerOrderIds() : [];
-  // One model has no order to choose.
+  if (pickerOrderDrag) {
+    // Polls and previous saves must not replace the row that holds pointer capture.
+    const present = new Set(ids);
+    if (ids.length === pickerOrderDrag.ids.length && pickerOrderDrag.ids.every((id) => present.has(id))) return;
+    announcePickerOrder(pickerOrderDrag, "slots.pickerOrderCancelled");
+    clearPickerOrderDrag(pickerOrderDrag);
+  }
   card.hidden = ids.length < 2;
-  if (card.hidden) { pickerOrderDrawnFor = { key: null }; return; }
+  if (card.hidden) { pickerOrderDrawnFor = null; return; }
   const box = $("#client-picker-order");
   const entries = (currentConfig.cli && currentConfig.cli.extraModels) || [];
   const rows = ids.map((id) => {
@@ -1757,48 +1864,59 @@ function renderClientPickerOrder(enabled) {
     return { id, name: (entry && entry.name) || id, provider: owner ? providerDisplayName(owner, currentConfig.providers[owner] || {}) : "" };
   });
   const key = JSON.stringify(rows);
-  if (key === pickerOrderDrawnFor.key && box.childElementCount) return;
-  // An arrow that has focus when the list is rebuilt for any other reason (a poll, a failed save
-  // putting the old order back) keeps it the same way a move does.
+  if (key === pickerOrderDrawnFor) return;
   const active = document.activeElement;
-  const activeKey = active && box.contains(active) ? active.getAttribute("data-key") : null;
-  if (!pickerOrderFocus && activeKey && activeKey.startsWith("picker-order:")) {
-    const at = activeKey.lastIndexOf(":");
-    pickerOrderFocus = { id: activeKey.slice("picker-order:".length, at), suffix: activeKey.slice(at + 1) };
-  }
+  const activeKey = box.contains(active) ? active.getAttribute("data-key") : null;
   box.replaceChildren(...rows.map((row, index) => {
-    const move = (delta, suffix) => {
-      const next = rows.map((item) => item.id);
-      [next[index], next[index + delta]] = [next[index + delta], next[index]];
-      pickerOrderPending = next;
-      pickerOrderFocus = { id: row.id, suffix };
-      renderClientPickerOrder(true);
-      void saveClientPickerModels(false);
-    };
-    const button = (suffix, text, labelKey, disabled, delta) => el("button", {
-      type: "button", class: "icon-btn po-move", "data-key": `picker-order:${row.id}:${suffix}`, text,
-      "aria-label": t(labelKey, { name: row.name }), title: t(labelKey, { name: row.name }),
-      ...(disabled ? { disabled: "" } : {}), onclick: () => move(delta, suffix),
-    });
-    return el("li", { class: "picker-order-item" }, [el("div", { class: "po-row", title: row.id }, [
-      el("span", { class: "po-name", text: row.name }),
-      row.provider ? el("small", { text: row.provider }) : null,
-      el("div", { class: "rung-actions" }, [
-        button("up", "↑", "slots.pickerMoveUp", index === 0, -1),
-        button("down", "↓", "slots.pickerMoveDown", index === rows.length - 1, 1),
+    const ownsPointer = (event) => pickerOrderDrag && !pickerOrderDrag.settling && pickerOrderDrag.pointer === event.pointerId;
+    return el("li", {
+      class: "picker-order-item", value: index + 1,
+      onpointerdown: (event) => startPickerOrder(event, row, true),
+      onpointermove: (event) => {
+        if (!ownsPointer(event)) return;
+        pickerOrderDrag.y = event.clientY;
+        trackPickerOrder(pickerOrderDrag);
+      },
+      onpointerup: (event) => { if (ownsPointer(event)) finishPickerOrder(true); },
+      onpointercancel: (event) => { if (ownsPointer(event)) finishPickerOrder(false); },
+      onlostpointercapture: (event) => { if (ownsPointer(event)) finishPickerOrder(false); },
+    }, [
+      el("button", {
+        type: "button", class: "po-handle", "data-key": row.id,
+        "aria-label": t("slots.pickerReorder", { name: row.name, provider: row.provider ? ` (${row.provider})` : "" }),
+        "aria-pressed": "false", "aria-describedby": "client-picker-order-keys",
+        onclick: (event) => {
+          if (event.detail !== 0) return;
+          if (!pickerOrderDrag) startPickerOrder(event, row, false);
+          else if (pickerOrderDrag.pointer === null && pickerOrderDrag.handle === event.currentTarget) finishPickerOrder(true);
+        },
+        onkeydown: (event) => {
+          const drag = pickerOrderDrag;
+          if (!drag || drag.handle !== event.currentTarget || drag.settling) return;
+          if (event.key === "Escape") { event.preventDefault(); finishPickerOrder(false); return; }
+          if (drag.pointer !== null || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+          event.preventDefault();
+          const to = Math.max(0, Math.min(drag.rows.length - 1, drag.to + (event.key === "ArrowUp" ? -1 : 1)));
+          drawPickerOrder(drag, to, (to - drag.from) * drag.step);
+          const top = drag.box.getBoundingClientRect().top + 2 + to * drag.step;
+          const bottom = drag.bottomBar?.getBoundingClientRect().top ?? window.innerHeight;
+          if (top < 0) window.scrollBy(0, top);
+          else if (top + drag.step > bottom) window.scrollBy(0, top + drag.step - bottom);
+        },
+        onblur: (event) => {
+          if (pickerOrderDrag?.pointer === null && pickerOrderDrag.handle === event.currentTarget) finishPickerOrder(false);
+        },
+      }),
+      el("div", { class: "po-row", title: row.id }, [
+        el("span", { class: "po-name", text: row.name }),
+        row.provider ? el("small", { text: row.provider }) : null,
       ]),
-    ])]);
+    ]);
   }));
-  pickerOrderDrawnFor = { key };
-  // The button just pressed is rebuilt with its row; keyboard focus follows the row, onto the other
-  // arrow once this one has reached the end.
-  if (pickerOrderFocus) {
-    const { id, suffix } = pickerOrderFocus;
-    pickerOrderFocus = null;
-    const find = (which) => box.querySelector(`[data-key="${CSS.escape(`picker-order:${id}:${which}`)}"]`);
-    const same = find(suffix);
-    const target = same && !same.disabled ? same : find(suffix === "up" ? "down" : "up");
-    if (target) target.focus();
+  pickerOrderDrawnFor = key;
+  if (activeKey !== null) {
+    const handle = box.querySelector(`[data-key="${CSS.escape(activeKey)}"]`) || box.firstElementChild.firstElementChild;
+    handle.focus({ preventScroll: true });
   }
 }
 // Claude Code picks these before a request exists, so routing cannot reach them: a search, a title
