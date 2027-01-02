@@ -7036,8 +7036,13 @@ test('persistent closes the desktop turn once and reserves questions for blocker
   fail = false
   expect((await wrap()).result).toBe('shown')
   expect((await wrap()).deny).toContain('already ran')
+  await submit($, 'Also check the logs from yesterday', 'original')
+  await done('blocked')
+  expect((await wrap('Which logs?', true)).deny).toContain('already ran')
   expect((await $.classic.Stop({ stop_hook_active: false } as never)).block).toBeUndefined()
   await $.turn.start({ turnId: 'background', text: '<task-notification>A worker finished.</task-notification>' })
+  expect((await wrap('Which logs?', true)).deny).toContain('persistent_done')
+  expect((await wrap()).deny).toContain('persistent_done')
   await done('complete')
   expect((await wrap()).result).toBe('shown')
   expect((await wrap()).deny).toContain('already ran')

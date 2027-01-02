@@ -88,6 +88,7 @@ const cache = atom({ plugin: 'ripple', key: 'cache' } as const, null)
 const warm = atom({ plugin: 'ripple', key: 'warm' } as const, { pings: 0, cost: 0 })
 const warmHere = atom({ plugin: 'ripple', key: 'warmHere' } as const, null)
 const persistent = atom({ plugin: 'ripple', key: 'persistent' } as const, null)
+const persistentWrapTurn = atom({ plugin: 'ripple', key: 'persistentWrapTurn' } as const, null)
 const lastRealReplyAt = atom({ plugin: 'ripple', key: 'lastRealReplyAt' } as const, null)
 const context = atom({ plugin: 'ripple', key: 'context' } as const, null)
 /** Claude Code's own compaction point (settings.json `autoCompactWindow`), tokens or null. */
@@ -3980,33 +3981,37 @@ export const register: Register = on => {
     const waiting = reason === 'waiting'
     const id = waiting && typeof waitId === 'string' ? waitId.trim() : undefined
     if (waiting && !id) return { deny: finish }
-    await update($, persistent, run => run && { ...run, done: !waiting, needsUser: reason === 'blocked', waitId: id })
+    const turn = currentTurn
+    await update($, persistent, run => run && { ...run, done: !waiting, doneTurn: turn, needsUser: reason === 'blocked', waitId: id })
     return { result: 'ok', content: [{ type: 'text', text: waiting ? 'End this turn and resume on wake-up.' : 'Recorded. Use the desktop wrap-up if required, then give one final answer.' }] } as ToolCallResult
   })
   on('tool.call', { tool: 'mcp__ccd_turn__wrap_up' }, async ($, e, next) => {
     if (e.agentId) return next(e)
     const { ask, actions, blocked } = e as ToolCallInput & { ask?: string; actions?: unknown[]; blocked?: boolean }
     const turn = currentTurn
-    const question = !!(ask || actions?.length)
-    let claimed: number | undefined
-    let deny: string | undefined
-    await update($, persistent, run => {
-      if (!run) return run
-      if (question && !run.needsUser) deny = `Do not ask for routine follow-up. ${finish}`
-      else if (question && blocked !== true) deny = 'Set blocked: true when asking for a decision on a blocker.'
-      else if (!run.done) deny = `${finish} If waiting, end with plain text without desktop wrap-up.`
-      else if (run.wrappedUpTurn === turn) deny = 'The desktop wrap-up already ran for this turn. Give the final answer now.'
-      else { claimed = run.startedAt; return { ...run, wrappedUpTurn: turn } }
-      return run
+    if (await read($, persistent) === null) return next(e)
+    if (turn === null) return { deny: finish }
+    // A message delivered mid-turn resets the request budget, not the turn's wrap-up.
+    let claimed = false
+    await update($, persistentWrapTurn, wrapped => {
+      if (wrapped === turn || currentTurn !== turn) return wrapped
+      claimed = true
+      return turn
     })
-    if (deny) return { deny }
+    if (!claimed) return { deny: 'The desktop wrap-up already ran for this turn. Give the final answer now.' }
     let successful = false
     try {
+      const run = await read($, persistent)
+      if (currentTurn !== turn || !run?.done || run.doneTurn !== turn) return { deny: `${finish} If waiting, end with plain text without desktop wrap-up.` }
+      if (ask || actions?.length) {
+        if (!run.needsUser) return { deny: `Do not ask for routine follow-up. ${finish}` }
+        if (blocked !== true) return { deny: 'Set blocked: true when asking for a decision on a blocker.' }
+      }
       const answer = await next(e)
       successful = answer.deny === undefined && !answer.isError
       return answer
     } finally {
-      if (!successful && claimed !== undefined) await update($, persistent, run => run?.startedAt === claimed && run.wrappedUpTurn === turn ? { ...run, wrappedUpTurn: undefined } : run)
+      if (!successful) await update($, persistentWrapTurn, wrapped => wrapped === turn ? null : wrapped)
     }
   })
   on('prompt.compose', async ($, e, next) => {

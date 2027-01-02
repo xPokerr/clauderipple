@@ -570,7 +570,7 @@ export type PersistentRun = {
   rounds: number
   done: boolean
   needsUser?: boolean
-  wrappedUpTurn?: string | null
+  doneTurn?: string | null
   waitId?: string
   idleRetry?: boolean
   lastStop?: 'blocked' | 'waiting' | 'done' | 'idle' | 'roundLimit' | 'timeLimit'
@@ -620,6 +620,8 @@ declare module 'claude-code' {
       warmHere: boolean | null
       /** Persistent mode for this chat: null while off, else the current request's spend (persistent.ts). */
       persistent: PersistentRun | null
+      /** A claimed wrap-up belongs to the main turn, even when its request is replaced. */
+      persistentWrapTurn: string | null
       /**
        * The context share the band and the Context pane both show (register.tsx `contextShare`);
        * `basis`, the last response's input tokens, is what a precise count is kept against.

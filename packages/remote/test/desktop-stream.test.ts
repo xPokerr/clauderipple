@@ -47,6 +47,8 @@ for (const rc of [true, false]) test(`mod completion releases the queue before S
   report("responding"); // even with a new sequence, the ended turn cannot reopen
   fs.appendFileSync(f.file, line({ type: "assistant", uuid: "wrap", message: { id: "mw", stop_reason: "tool_use", content: [
     { type: "tool_use", id: "wrap", name: "mcp__ccd_turn__wrap_up", input: { recap: "All done." } },
+  ] } }) + line({ type: "user", uuid: "wrap-result", message: { content: [
+    { type: "tool_result", tool_use_id: "wrap", content: "Shown" },
   ] } }) + line({ type: "system", subtype: "stop_hook_summary", preventedContinuation: false }));
   f.advance(); await f.sessions.pollDesktop();
   assert.equal(f.sessions.list()[0]?.state, "idle");
