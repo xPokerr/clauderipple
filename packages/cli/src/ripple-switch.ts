@@ -161,6 +161,8 @@ export function rippleSwitch(mode: Mode | "status", force = false, user = os.hom
   for (const file of ["package.json", "package-lock.json", ...Object.values(rel), `${MOD}/.claude-plugin/plugin.json`]) {
     if (!fs.statSync(within(repo, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Target checkout missing ${within(repo, file)}. Restore the ${mode} checkout at ${repo}.`);
   }
+  const trayCli = within(repos.main, rel.cli);
+  if (!fs.statSync(trayCli, { throwIfNoEntry: false })?.isFile()) throw new Error(`Main checkout is missing the tray entry point: ${trayCli}`);
   if (!ops.deps(repo)) throw new Error(`Cannot verify target dependencies. With Node 24+ and npm on PATH, run: cd ${shellQuote(repo)} && npm ci`);
   if (!current || !running || !ops.registered(home)) throw new Error("Expected a running source-checkout router owned by the standard ClaudeRipple LaunchAgent; no files changed.");
   const ports = portsFor(home);
@@ -192,9 +194,11 @@ export function rippleSwitch(mode: Mode | "status", force = false, user = os.hom
     }
     fs.accessSync(installed.node, fs.constants.X_OK);
     const command = (root: string) => `${installed.node} ${within(root, ROUTER)}`;
-    const script = (m: Mode, developmentBuild = m === "dev") => launcherScript({ home, node: installed.node, script: within(repos[m], ROUTER), developmentBuild });
+    const script = (m: Mode, developmentBuild = m === "dev", tray = developmentBuild ? trayCli : undefined) =>
+      launcherScript({ home, node: installed.node, script: within(repos[m], ROUTER), developmentBuild, ...(tray ? { trayCli: tray } : {}) });
     const liveCommand = command(repos[running]);
-    if (current.command !== liveCommand || ![script(running), script(running, false)].includes(l.before.toString())) {
+    const legacy = launcherScript({ home, node: installed.node, script: within(repos[running], ROUTER), developmentBuild: running === "dev" });
+    if (current.command !== liveCommand || ![script(running), script(running, false), legacy].includes(l.before.toString())) {
       throw new Error("The router launcher is not the expected generated launcher; no files changed.");
     }
     const config = JSON.parse(s.before.toString());
@@ -213,10 +217,16 @@ export function rippleSwitch(mode: Mode | "status", force = false, user = os.hom
       config.env[PLUGIN_DIRS] = dirs.map(dir => dir === oldMod ? modDir(mode) : dir).join(path.delimiter);
       changes.push([ownerFile, json(store)], [s, json(config)]);
     }
-    if (repo !== installed.repo || (installed.developmentBuild === true) !== (mode === "dev")) {
+    const dev = mode === "dev";
+    if (repo !== installed.repo || (installed.developmentBuild === true) !== dev || installed.trayCli !== (dev ? trayCli : undefined)) {
       for (const [key, file] of Object.entries(rel)) installed[key] = within(repo, file);
-      if (mode === "dev") installed.developmentBuild = true;
-      else delete installed.developmentBuild;
+      if (dev) {
+        installed.developmentBuild = true;
+        installed.trayCli = trayCli;
+      } else {
+        delete installed.developmentBuild;
+        delete installed.trayCli;
+      }
       changes.push([p, json({ ...installed, repo })]);
     }
     const launcherChanged = l.before.toString() !== script(mode);
@@ -228,16 +238,18 @@ export function rippleSwitch(mode: Mode | "status", force = false, user = os.hom
     if (launcherChanged) ops.verifySignature(app);
     const signature = launcherChanged ? fs.readdirSync(signatureDir).map(name => snapshot(path.join(signatureDir, name))) : [];
     const applied: Array<[Files, string]> = [];
-    let signing = false, restarting = false;
+    let signing = false;
     const targetCommand = command(repo);
     const commands = [liveCommand, targetCommand];
     const requireIdle = (pid: number) => {
       if (!force && ops.activity(home, pid) !== 0) throw new Error("Router became busy or activity could not be verified; not stopping it.");
     };
+    const verified = (proc: Process, expected: string) => proc.command === expected && ops.ready(proc.pid, ports)
+      && ops.identity(home, proc.pid) === "ours" && ops.process()?.pid === proc.pid;
     const verify = (expected: string, previousPid: number | null) => {
       for (let i = 0; i < 20; i++) {
         const proc = ops.process();
-        if (proc && proc.pid !== previousPid && proc.command === expected && ops.ready(proc.pid, ports) && ops.process()?.pid === proc.pid) return;
+        if (proc && proc.pid !== previousPid && verified(proc, expected)) return;
         if (i < 19) ops.sleep(PID_POLL_MS);
       }
       throw new Error(`Could not verify process and listeners for ${expected}`);
@@ -260,10 +272,9 @@ export function rippleSwitch(mode: Mode | "status", force = false, user = os.hom
         if (!ops.restart(home, commands, pid => {
           if (pid !== current.pid) throw new Error("The running router changed before restart.");
           requireIdle(pid);
-          restarting = true;
         })) throw new Error("LaunchAgent restart failed");
       }
-      verify(targetCommand, restarting ? current.pid : null);
+      verify(targetCommand, launcherChanged ? current.pid : null);
     } catch (error) {
       const failures: string[] = [];
       try {
@@ -286,21 +297,22 @@ export function rippleSwitch(mode: Mode | "status", force = false, user = os.hom
           ops.verifySignature(app);
         } catch (err) { failures.push(String(err)); }
       }
-      if (restarting && failures.length === 0) {
+      if (signing && failures.length === 0) {
         try {
-          const beforeRestart = ops.process()?.pid ?? null;
-          if (beforeRestart === current.pid && ops.ready(current.pid, ports)) {
-            restarting = false;
-          } else {
-            if (!ops.restart(home, commands, requireIdle)) throw new Error("LaunchAgent rollback restart failed");
-            verify(liveCommand, beforeRestart);
+          const proc = ops.process();
+          if (!proc || !verified(proc, liveCommand)) {
+            if (!ops.restart(home, commands, pid => {
+              if (pid !== proc?.pid) throw new Error("The running router changed before rollback restart.");
+              requireIdle(pid);
+            })) throw new Error("LaunchAgent rollback restart failed");
+            verify(liveCommand, proc?.pid ?? null);
           }
         } catch (err) { failures.push(String(err)); }
       }
-      throw new Error(`${error}\n${failures.length ? `ROLLBACK NOT VERIFIED: ${failures.join("; ")}` : restarting ? `ROLLBACK VERIFIED: restored files and restarted ${running}.` : "Files restored; the switch did not restart the router."}`);
+      throw new Error(`${error}\n${failures.length ? `ROLLBACK NOT VERIFIED: ${failures.join("; ")}` : signing ? `ROLLBACK VERIFIED: restored files and verified ${running} is running.` : "Files restored; the switch did not restart the router."}`);
     }
     ops.print(`Running ${mode}: ${repo} (ports ${ports.proxy}/${ports.admin}/${ports.ingress} verified).`);
-    ops.print("Start a new Claude Code session. For the band, quit and reopen Claude Desktop yourself. The separate tray launcher was not switched.");
+    ops.print("Start a new Claude Code session. For the band, quit and reopen Claude Desktop yourself. Tray login still uses the main checkout.");
   } finally {
     fs.rmdirSync(lock);
   }

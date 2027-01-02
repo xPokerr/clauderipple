@@ -24,7 +24,7 @@ export type Registration = {
   bundleId: string;
   env: Record<string, string>;
   /** macOS source checkout: the small .app the agent runs so Login Items says "ClaudeRipple". */
-  bundle: { node: string; script: string; version: string; developmentBuild?: boolean } | null;
+  bundle: { node: string; script: string; version: string; developmentBuild?: boolean; trayCli?: string } | null;
 };
 
 /**
@@ -40,10 +40,12 @@ export function registration(rt: Runtime, home: string, version: string, platfor
   return { program: launcherPath(home), args: [], bundleId: BUNDLE_ID, env: settingsEnv, bundle: { node: rt.node, script: rt.router, version, ...buildRegistration(rt, home) } };
 }
 
-function buildRegistration(rt: Runtime, home: string): { developmentBuild?: true } {
+function buildRegistration(rt: Runtime, home: string): { developmentBuild?: true; trayCli?: string } {
   try {
     const saved = JSON.parse(readText(path.join(home, "paths.json")) ?? "null");
-    if (saved?.repo === rt.repo && saved.install?.kind === "checkout" && saved.developmentBuild === true) return { developmentBuild: true };
+    if (saved?.repo === rt.repo && saved.install?.kind === "checkout" && saved.developmentBuild === true) {
+      return { developmentBuild: true, ...(typeof saved.trayCli === "string" && path.isAbsolute(saved.trayCli) ? { trayCli: saved.trayCli } : {}) };
+    }
   } catch { /* No matching build registration. */ }
   return {};
 }

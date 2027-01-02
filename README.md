@@ -596,7 +596,7 @@ that rollback could not be verified. Do not interrupt a switch or run it
 alongside another installer or router control command.
 
 Start a new Claude Code session afterward. For the band, quit and reopen Claude
-Desktop yourself. The separate tray launcher stays on main.
+Desktop yourself. The tray still starts from the main checkout at login.
 
 ## Clients
 

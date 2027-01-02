@@ -19,8 +19,10 @@ export function launcherPath(home: string): string {
 }
 
 /** The launcher's text; `repair` compares an existing one against it. */
-export function launcherScript(opts: { home: string; node: string; script: string; developmentBuild?: boolean }): string {
-  const cli = path.resolve(path.dirname(opts.script), `../../cli/src/index${path.extname(opts.script)}`);
+type LauncherOptions = { home: string; node: string; script: string; developmentBuild?: boolean; trayCli?: string };
+
+export function launcherScript(opts: LauncherOptions): string {
+  const cli = opts.trayCli ?? path.resolve(path.dirname(opts.script), `../../cli/src/index${path.extname(opts.script)}`);
   // Keep the router's exec at column zero: doctor follows that line to check its targets.
   const quote = (value: string) => `"${value.replace(/[\\"$`]/g, "\\$&")}"`;
   return `#!/bin/sh
@@ -52,7 +54,7 @@ function signBundle(app: string): void {
   }
 }
 
-export function writeBundle(opts: { home: string; node: string; script: string; version: string; developmentBuild?: boolean }, sign: (app: string) => void = signBundle): string {
+export function writeBundle(opts: LauncherOptions & { version: string }, sign: (app: string) => void = signBundle): string {
   const app = bundlePath(opts.home);
   const contents = path.join(app, "Contents");
   const macos = path.join(contents, "MacOS");

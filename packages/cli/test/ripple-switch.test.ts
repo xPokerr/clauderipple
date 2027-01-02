@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -33,7 +34,7 @@ function fixture(t: TestContext) {
   for (const repo of [main, dev]) {
     for (const rel of ["package.json", "package-lock.json", "packages/router/src/index.ts", "packages/cli/src/index.ts", "packages/cli/src/hooks/agent-title.ts", "packages/mod/.claude-plugin/plugin.json"]) put(path.join(repo, rel), "{}");
   }
-  put(node, "");
+  put(node, '#!/bin/sh\nprintf "%s\\n" "$@"\n');
   fs.chmodSync(node, 0o700);
   put(config, '{"listen":{"port":18103,"openaiPort":18109},"admin":{"port":18107}}');
   put(paths, JSON.stringify({ repo: main, router: router(main), cli: path.join(main, "packages/cli/src/index.ts"), hookScript: path.join(main, "packages/cli/src/hooks/agent-title.ts"), node, install: { kind: "checkout" }, env: { KEEP: "yes" }, extra: [1, 2] }));
@@ -54,13 +55,17 @@ function fixture(t: TestContext) {
       assert.deepEqual(ports, { proxy: 18103, admin: 18107, ingress: 18109 });
       return true;
     },
-    ready: () => state.fail !== "ports" || state.restarts > 1,
-    identity: () => state.foreign ? "other" : "ours",
+    ready: () => !["ports", "idle kickstart"].includes(state.fail) || state.restarts !== 1,
+    identity: (_home, pid) => state.foreign || (state.fail === "foreign replacement" && pid === 101) ? "other" : "ours",
     activity: () => { state.checks++; return state.busy; },
     restart(seen, commands, beforeSignal) {
       assert.equal(seen, home);
       assert.deepEqual(new Set(commands), new Set([cmd(main), cmd(dev)]));
-      if (state.running) beforeSignal(state.running.pid);
+      if (state.restarts === 0 && state.fail === "idle kickstart") state.running = null;
+      if (state.running) {
+        if (ops.identity(home, state.running.pid) !== "ours") return false;
+        beforeSignal(state.running.pid);
+      }
       state.restarts++;
       if (state.restarts === 1 && state.fail === "start") {
         state.running = null;
@@ -89,10 +94,14 @@ test("switches main → dev → main, preserving unrelated registration and sett
     const paths = JSON.parse(f.get(f.paths));
     assert.equal(paths.repo, repo);
     assert.equal(paths.developmentBuild === true, mode === "dev");
+    const trayCli = path.join(f.main, "packages/cli/src/index.ts");
+    assert.equal(paths.trayCli, mode === "dev" ? trayCli : undefined);
+    assert.equal(execFileSync(f.launcher, ["tray"], { encoding: "utf8" }), `${trayCli}\ntray\n--at-login\n`);
     const rt = { ...paths, packaged: false };
     assert.equal(launcherScript({ home: path.dirname(f.paths), ...registration(rt, path.dirname(f.paths), "0.0.0", "darwin").bundle! }), f.get(f.launcher));
     writePaths(rt, path.dirname(f.paths));
     assert.equal(JSON.parse(f.get(f.paths)).developmentBuild === true, mode === "dev");
+    assert.equal(JSON.parse(f.get(f.paths)).trayCli, paths.trayCli);
     fs.writeFileSync(f.paths, JSON.stringify(paths));
     for (const k of ["router", "cli", "hookScript"]) assert.ok(paths[k].startsWith(repo + "/packages/"));
     assert.deepEqual(paths.extra, [1, 2]);
@@ -136,16 +145,25 @@ test("even --force cannot switch a mismatched installation ID", t => {
   assert.deepEqual(f.bytes(), before);
 });
 
-for (const failure of ["start", "wrong checkout", "ports"]) {
+for (const failure of ["start", "wrong checkout", "ports", "idle kickstart"]) {
   test(`${failure} failure restores original bytes and verifies the previous router`, t => {
     const f = fixture(t);
     f.state.fail = failure;
     const before = f.bytes();
-    assert.throws(() => f.run("dev"), /ROLLBACK VERIFIED: restored files and restarted main/);
+    assert.throws(() => f.run("dev"), /ROLLBACK VERIFIED: restored files and verified main is running/);
     assert.deepEqual(f.bytes(), before);
-    assert.deepEqual(f.state.running, { pid: 102, command: f.cmd(f.main) });
+    assert.deepEqual(f.state.running, { pid: failure === "wrong checkout" ? 101 : 102, command: f.cmd(f.main) });
   });
 }
+
+test("a matching replacement command and listeners cannot pass without installation identity", t => {
+  const f = fixture(t);
+  const before = f.bytes();
+  f.state.fail = "foreign replacement";
+  assert.throws(() => f.run("dev"), /ROLLBACK NOT VERIFIED/);
+  assert.equal(f.state.restarts, 1, "never signal the foreign replacement during rollback");
+  assert.deepEqual(f.bytes(), before);
+});
 
 test("status reads the actual process, flags mod mismatch, and writes nothing", t => {
   const f = fixture(t);
