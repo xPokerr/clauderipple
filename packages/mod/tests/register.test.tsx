@@ -7016,23 +7016,31 @@ test('persistent closes the desktop turn once and reserves questions for blocker
   on('ui.invalidate', () => ({ value: undefined }))
   on('classic.Stop', () => ({}))
   const wrapTool = 'mcp__ccd_turn__wrap_up'
-  on('tool.call', { tool: wrapTool }, () => ({ result: 'shown' }))
+  let fail = false
+  on('tool.call', { tool: wrapTool }, () => fail ? { result: 'not shown', isError: true } : { result: 'shown' })
   http(on)
   await start($)
-  const wrap = (ask?: string) => $.tool.call({ tool: wrapTool, recap: 'Checked the logs.', ask } as never)
-  const done = (reason: string) => $.tool.call({ tool: 'mcp__ripple__persistent_done', reason, summary: 'Audit complete or decision needed.' } as never)
+  const wrap = (ask?: string, blocked?: boolean) => $.tool.call({ tool: wrapTool, recap: 'Checked the logs.', ask, blocked } as never)
+  const done = (reason: string, waitId?: string) => $.tool.call({ tool: 'mcp__ripple__persistent_done', reason, waitId, summary: 'Audit complete or decision needed.' } as never)
   expect((await wrap('Continue?')).result).toBe('shown')
   await $.command.run({ command: 'ripple', args: 'persistent' } as never)
   expect((await wrap('Run the local checks?')).deny).toContain('persistent_done')
   expect((await wrap()).deny).toContain('persistent_done')
+  await done('waiting', 'finished-monitor')
+  expect((await wrap()).deny).toContain('waiting')
   await done('complete')
   expect((await wrap('Run the local checks?')).deny).toBeDefined()
+  fail = true
+  expect((await wrap()).isError).toBe(true)
+  fail = false
   expect((await wrap()).result).toBe('shown')
+  expect((await wrap()).deny).toContain('already ran')
   expect((await $.classic.Stop({ stop_hook_active: false } as never)).block).toBeUndefined()
   await submit($, 'Now deploy it', 'turn-2')
   expect((await wrap()).deny).toBeDefined()
   await done('blocked')
-  expect((await wrap('Which environment?')).result).toBe('shown')
+  expect((await wrap('Which environment?')).deny).toContain('blocked: true')
+  expect((await wrap('Which environment?', true)).result).toBe('shown')
 })
 
 test('persistent mode holds the turn open until done, waiting or its ceiling, and only while on', async ($, on) => {

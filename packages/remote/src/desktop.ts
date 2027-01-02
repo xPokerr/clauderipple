@@ -1631,7 +1631,7 @@ export class DesktopSessions {
   }
 
   /** The wrap_up a Claude app turn closed with, from the tail window: the last one the model made
-   * after the person's own last message. Null when that turn left none (or the window holds none),
+   * that succeeded after the person's own last message. Null when that turn left none (or the window holds none),
    * which is also what a window holding only the person's new message reads as. */
   wrapUp(id: string): TurnWrapUp | null {
     const source = this.sources.get(id);
@@ -1639,20 +1639,30 @@ export class DesktopSessions {
     let fd: number;
     try { fd = this.open(source.file); } catch (error) { if (missing(error)) return null; throw error; }
     try {
-      let found: TurnWrapUp | null = null;
+      const calls = new Map<string, TurnWrapUp>();
+      const accepted = new Set<string>();
       for (const r of this.recentLines(fd)) {
-        if (humanPrompt(r)) { found = null; continue; }
+        if (humanPrompt(r)) { calls.clear(); accepted.clear(); continue; }
+        if (r.isSidechain === true) continue;
         const content = object(r.message)?.content;
         const blocks = Array.isArray(content) ? content : [];
         for (const value of blocks) {
           const block = object(value);
-          if (block?.type !== "tool_use" || block.name !== WRAP_TOOL) continue;
+          if (r.type === "user" && block?.type === "tool_result") {
+            const key = str(block.tool_use_id);
+            if (calls.has(key)) {
+              if (block.is_error === true) accepted.delete(key);
+              else accepted.add(key);
+            }
+          }
+          if (r.type !== "assistant" || block?.type !== "tool_use" || block.name !== WRAP_TOOL) continue;
+          const key = str(block.id);
           const input = object(block.input);
           const at = typeof r.timestamp === "string" ? Date.parse(r.timestamp) : NaN;
-          if (input) found = { ...wrapUpFields(input), key: str(block.id) || str(r.uuid), ...(Number.isFinite(at) ? { at } : {}) };
+          if (key && input) calls.set(key, { ...wrapUpFields(input), key, ...(Number.isFinite(at) ? { at } : {}) });
         }
       }
-      return found;
+      return [...calls].findLast(([key]) => accepted.has(key))?.[1] ?? null;
     } finally { fs.closeSync(fd); }
   }
 

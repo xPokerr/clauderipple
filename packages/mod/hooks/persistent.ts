@@ -15,7 +15,7 @@ export const PROMPT = `# Persistent mode
 Work through the request to completion without asking whether to continue. ${autonomy}
 - Before stopping, check the result against the request. If progress stalls, try another approach. Do not offer routine next steps as questions or buttons; do them.
 - Respect the person's instructions. Ask before unauthorized destructive, external or costly actions. Persistent mode grants no new permission.
-- ${finish} For waiting, first arrange a background task, Monitor or scheduled wake-up. End the turn without polling. Unrelated running tasks do not count.`
+- ${finish} For waiting, first arrange a background task, Monitor or scheduled wake-up. End with plain text without desktop wrap-up or polling. Unrelated running tasks do not count.`
 
 export const fresh = (now: number): PersistentRun => ({ startedAt: now, rounds: 0, done: false })
 

@@ -3984,12 +3984,29 @@ export const register: Register = on => {
     return { result: 'ok', content: [{ type: 'text', text: waiting ? 'End this turn and resume on wake-up.' : 'Recorded. Use the desktop wrap-up if required, then give one final answer.' }] } as ToolCallResult
   })
   on('tool.call', { tool: 'mcp__ccd_turn__wrap_up' }, async ($, e, next) => {
-    const run = !e.agentId && await read($, persistent)
-    if (!run) return next(e)
-    const { ask, actions } = e as ToolCallInput & { ask?: string; actions?: unknown[] }
-    if ((ask || actions?.length) && !run.needsUser) return { deny: `Do not ask for routine follow-up. ${finish}` }
-    if (!run.done && !run.waitId) return { deny: finish }
-    return next(e)
+    if (e.agentId) return next(e)
+    const { ask, actions, blocked } = e as ToolCallInput & { ask?: string; actions?: unknown[]; blocked?: boolean }
+    const question = !!(ask || actions?.length)
+    let claimed: number | undefined
+    let deny: string | undefined
+    await update($, persistent, run => {
+      if (!run) return run
+      if (question && !run.needsUser) deny = `Do not ask for routine follow-up. ${finish}`
+      else if (question && blocked !== true) deny = 'Set blocked: true when asking for a decision on a blocker.'
+      else if (!run.done) deny = `${finish} If waiting, end with plain text without desktop wrap-up.`
+      else if (run.wrappedUp) deny = 'The desktop wrap-up already ran for this turn. Give the final answer now.'
+      else { claimed = run.startedAt; return { ...run, wrappedUp: true } }
+      return run
+    })
+    if (deny) return { deny }
+    let successful = false
+    try {
+      const answer = await next(e)
+      successful = answer.deny === undefined && !answer.isError
+      return answer
+    } finally {
+      if (!successful && claimed !== undefined) await update($, persistent, run => run?.startedAt === claimed ? { ...run, wrappedUp: false } : run)
+    }
   })
   on('prompt.compose', async ($, e, next) => {
     const result = await next(e)
