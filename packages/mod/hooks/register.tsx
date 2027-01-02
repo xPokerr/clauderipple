@@ -3986,6 +3986,7 @@ export const register: Register = on => {
   on('tool.call', { tool: 'mcp__ccd_turn__wrap_up' }, async ($, e, next) => {
     if (e.agentId) return next(e)
     const { ask, actions, blocked } = e as ToolCallInput & { ask?: string; actions?: unknown[]; blocked?: boolean }
+    const turn = currentTurn
     const question = !!(ask || actions?.length)
     let claimed: number | undefined
     let deny: string | undefined
@@ -3994,8 +3995,8 @@ export const register: Register = on => {
       if (question && !run.needsUser) deny = `Do not ask for routine follow-up. ${finish}`
       else if (question && blocked !== true) deny = 'Set blocked: true when asking for a decision on a blocker.'
       else if (!run.done) deny = `${finish} If waiting, end with plain text without desktop wrap-up.`
-      else if (run.wrappedUp) deny = 'The desktop wrap-up already ran for this turn. Give the final answer now.'
-      else { claimed = run.startedAt; return { ...run, wrappedUp: true } }
+      else if (run.wrappedUpTurn === turn) deny = 'The desktop wrap-up already ran for this turn. Give the final answer now.'
+      else { claimed = run.startedAt; return { ...run, wrappedUpTurn: turn } }
       return run
     })
     if (deny) return { deny }
@@ -4005,7 +4006,7 @@ export const register: Register = on => {
       successful = answer.deny === undefined && !answer.isError
       return answer
     } finally {
-      if (!successful && claimed !== undefined) await update($, persistent, run => run?.startedAt === claimed ? { ...run, wrappedUp: false } : run)
+      if (!successful && claimed !== undefined) await update($, persistent, run => run?.startedAt === claimed && run.wrappedUpTurn === turn ? { ...run, wrappedUpTurn: undefined } : run)
     }
   })
   on('prompt.compose', async ($, e, next) => {

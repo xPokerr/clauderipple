@@ -103,7 +103,7 @@ test("active run shows latest summary and spinner, previous turns stay completed
 });
 
 test("the Code tab's own tools: the closing box waits for the turn's end, chapters divide, the task list stays in the dock", () => {
-  const call = (key: string, name: string, input: unknown, text = ""): Item => ({ type: "assistant", key, ver: key, text, streaming: false, tools: [{ id: `${key}-0`, name, summary: "", input: JSON.stringify(input) }], model: "test", at: 1 });
+  const call = (key: string, name: string, input: unknown, text = ""): Item => ({ type: "assistant", key, ver: key, text, streaming: false, tools: [{ id: `${key}-0`, name, summary: "", input: JSON.stringify(input), ...(name === "mcp__ccd_turn__wrap_up" ? { result: { ok: true, text: "Shown" } } : {}) }], model: "test", at: 1 });
   const result: Item = { type: "result", key: "r", ver: "1", ok: true, ms: 1, model: "test", effort: null };
   const user: Item = { type: "user", key: "u", ver: "1", text: "Yes, fix it", at: 2 };
   const wrap = call("w", "mcp__ccd_turn__wrap_up", { recap: "Found the leak.", ask: "Fix it now?", blocked: true, actions: [{ action: "commit" }, { label: "Yes, fix it", message: "Fix the leak." }, { label: "Not now" }, { label: "Third" }] });
@@ -146,7 +146,7 @@ test("the Code tab's own tools: the closing box waits for the turn's end, chapte
   assert.deepEqual(twice.map(r => r.type === "wrapUp" ? `box:${r.answered}` : r.type), ["assistant", "box:true", "assistant", "box:false"]);
   const recapOnly = timelineItems({ state: "idle", items: [call("x", "mcp__ccd_turn__wrap_up", { recap: "Done." }), assistant("y", "All set", [])] });
   assert.deepEqual(recapOnly.map(r => r.type), ["assistant"], "a box without a question is not drawn");
-  const unreadable = timelineItems({ state: "idle", items: [{ ...call("z", "mcp__ccd_turn__wrap_up", {}), tools: [{ id: "z-0", name: "mcp__ccd_turn__wrap_up", summary: "", input: { preview: "{", blob: "b" } }] } as Item] });
+  const unreadable = timelineItems({ state: "idle", items: [{ ...call("z", "mcp__ccd_turn__wrap_up", {}), tools: [{ id: "z-0", name: "mcp__ccd_turn__wrap_up", summary: "", input: { preview: "{", blob: "b" }, result: { ok: true, text: "Shown" } }] } as Item] });
   assert.deepEqual(unreadable.map(r => r.type), ["toolGroup"], "an input that cannot be read stays a tool row");
 });
 

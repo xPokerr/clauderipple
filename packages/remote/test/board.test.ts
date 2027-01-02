@@ -297,7 +297,7 @@ test("a phone's own session: answer, closing box and failure from its own log, a
   const gate = Promise.withResolvers<void>();
   const f = hosted(t, async function* (n) {
     if (n === 1) { yield text("First answer", "m1"); yield ok; }
-    if (n === 2) { yield text("Words", "m2", [{ type: "tool_use", id: "w", name: "mcp__ccd_turn__wrap_up", input: { recap: "All done." } }]); yield ok; }
+    if (n === 2) { yield text("Words", "m2", [{ type: "tool_use", id: "w", name: "mcp__ccd_turn__wrap_up", input: { recap: "All done." } }]); yield { ...closingResult("w"), parent_tool_use_id: null }; yield ok; }
     if (n === 3) { yield text("Trying", "m3"); await gate.promise; yield { ...ok, subtype: "error", is_error: true, result: "The model is\noverloaded" }; }
   });
   const id = await f.create();
@@ -318,6 +318,25 @@ test("a phone's own session: answer, closing box and failure from its own log, a
   assert.deepEqual(boardOf(next, id), { error: "The model is overloaded" }, "the first list after a restart still says why");
   next.markSeen(id);
   assert.equal(boardOf(next, id), undefined);
+});
+
+test("the phone board ignores missing and failed wrap-up results", async t => {
+  const f = hosted(t, async function* () {
+    const tool = "mcp__ccd_turn__wrap_up";
+    yield text("", "m1", [
+      { type: "tool_use", id: "denied", name: tool, input: { ask: "Denied?" } },
+      { type: "tool_use", id: "missing", name: tool, input: { ask: "Missing?" } },
+    ]);
+    yield { type: "user", parent_tool_use_id: null, message: { content: [
+      { type: "tool_result", tool_use_id: "denied", is_error: true, content: "Denied" },
+      { type: "tool_result", tool_use_id: "different", content: "Unrelated success" },
+    ] } };
+    yield text("Plain answer", "m2");
+    yield ok;
+  });
+  const id = await f.create();
+  await f.until(() => f.sessions.summaryOf(id)?.state === "idle");
+  assert.deepEqual(boardOf(f.sessions, id), { answer: "Plain answer" });
 });
 
 test("two approvals at once in a phone's own session: the second is counted and sent", async t => {

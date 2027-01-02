@@ -664,7 +664,7 @@ export function timelineItems(view: Pick<SessionView, "items" | "state" | "settl
         // The dock shows the task list; the closing box and chapters draw themselves.
         if (tool.name === PLAN_TOOL) continue;
         if (tool.name === WRAP_TOOL) {
-          if (tool.result?.ok === false) continue;
+          if (tool.result?.ok !== true) continue;
           const box = wrapUpOf(tool, item.ver);
           if (box !== undefined) { if (box) { if (wrap) flushWrap(); wrap = box; wrapSaid = false; wrapAt = item.at; } continue; }
         }
