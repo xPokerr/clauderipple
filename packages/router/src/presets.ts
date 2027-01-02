@@ -75,7 +75,33 @@ export type ProviderPreset = {
   docsUrl: string;
 };
 
+export const VERCEL_TOKEN_PASS = "vercel-token-pass";
+
 export const PRESETS: ProviderPreset[] = [
+  {
+    id: VERCEL_TOKEN_PASS,
+    kind: "anthropic-compatible",
+    name: "Vercel Token Pass",
+    vendorUrl: "https://vercel.com/",
+    anthropicBaseUrl: "https://ai-gateway.vercel.sh",
+    authHeader: "x-api-key",
+    // The full gateway catalogue includes models the subscription cannot serve.
+    fallbackModels: [
+      { id: "deepseek/deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash" },
+      { id: "deepseek/deepseek-v4.1-flash-1017", name: "DeepSeek V4.1 Flash 1017" },
+      { id: "deepseek/deepseek-v4.1-flash-1214", name: "DeepSeek V4.1 Flash 1214" },
+      { id: "zai/glm-5.3", name: "GLM 5.3" },
+      { id: "zai/glm-5.3-flash", name: "GLM 5.3 Flash" },
+      { id: "zai/glm-5.4", name: "GLM 5.4" },
+      { id: "moonshotai/kimi-k3", name: "Kimi K3" },
+      { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro" },
+      { id: "amazon/ergo-1.0", name: "Amazon Ergo 1.0" },
+    ],
+    effortLevels: ["low", "high", "max"],
+    thinking: "adaptive",
+    verified: true,
+    docsUrl: "https://vercel.com/docs/ai-gateway/token-pass/getting-started",
+  },
   // Docs: https://api-docs.deepseek.com/guides/anthropic_api/
   {
     id: "deepseek",

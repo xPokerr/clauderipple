@@ -61,7 +61,7 @@ import type { ModelHealth, ProviderExhaustion } from "./health.ts";
 import type { Stats } from "./proxy.ts";
 import type { RestartReport } from "./restart-wait.ts";
 import type { RequestLog, RequestRecord } from "./requestlog.ts";
-import { PRESETS, type ProviderPreset } from "./presets.ts";
+import { PRESETS, VERCEL_TOKEN_PASS, type ProviderPreset } from "./presets.ts";
 import type { WorkerBridge, WorkerOutcomeStatus } from "./providers/antigravity-cli/workers.ts";
 import { answersWebSearch, effortLevels, targetWarnings } from "./targets.ts";
 export { effortLevels } from "./targets.ts";
@@ -1900,7 +1900,8 @@ async function probeProvider(body: ProbeRequest, probeFetch: (url: string, init:
   // A preset's test model is picked for Chat Completions (see `presetProbeModel`), so only a provider
   // entered by hand is tested on Responses: one that serves nothing else answered the Chat test 404.
   const responses = openai && body.wire === "responses" && !body.preset;
-  const checkUrl = responses ? responsesUrl(body.url) : openai ? chatCompletionsUrl(body.url) : messagesUrl(body.url);
+  const tokenPass = !openai && body.preset === VERCEL_TOKEN_PASS;
+  const checkUrl = responses ? responsesUrl(body.url) : openai ? chatCompletionsUrl(body.url) : `${messagesUrl(body.url)}${tokenPass ? "/count_tokens" : ""}`;
   // The model the operator chose (the UI sends the first ticked or entered one, or the saved
   // provider's first) goes first: a key limited to certain models answers 403 model_not_allowed on
   // whatever the catalogue lists first, which read as a rejected key (#164). The preset's own Chat
@@ -1921,20 +1922,21 @@ async function probeProvider(body: ProbeRequest, probeFetch: (url: string, init:
     ? { model: checkModel, max_output_tokens: 16, stream: true, store: false, input: "hi" }
     : openai
       ? { model: checkModel, max_tokens: 16, stream: true, messages: [{ role: "user", content: "hi" }] }
-      : { model: checkModel, max_tokens: 16, messages: [{ role: "user", content: "hi" }] };
-  const label = responses ? "responses endpoint" : openai ? "chat completions endpoint" : "messages endpoint";
+      : { model: checkModel, messages: [{ role: "user", content: "hi" }], ...(tokenPass ? {} : { max_tokens: 16 }) };
+  const label = responses ? "responses endpoint" : openai ? "chat completions endpoint" : tokenPass ? "token-count endpoint" : "messages endpoint";
   try {
     const response = await probeFetch(checkUrl, {
       method: "POST",
       headers: {
         "content-type": "application/json",
+        ...(tokenPass ? { "anthropic-version": "2023-06-01" } : {}),
         ...(body.sessionHeader ? { [body.sessionHeader]: `probe-${crypto.randomBytes(8).toString("hex")}` } : {}),
         ...authHeaders(source),
       },
       body: JSON.stringify(checkBody),
     });
     if (response.status === 401 || response.status === 403) {
-      const refusal = snippet(await response.text());
+      const refusal = snippet(redactErrorText(await response.text(), source ? [source.value] : []));
       const auth: ProbeAuth = response.status === 403 && refusedByPlan(refusal) ? "not-entitled" : "bad-key";
       return { ok: false, auth, models, error: `${label} returned ${response.status}: ${refusal}` };
     }
@@ -1942,7 +1944,8 @@ async function probeProvider(body: ProbeRequest, probeFetch: (url: string, init:
       await response.body?.cancel().catch(() => {});
       return { ok: true, auth: "ok", models, ...(modelsError ? { error: modelsError } : {}) };
     }
-    const detail = snippet(await response.text());
+    const detail = snippet(redactErrorText(await response.text(), source ? [source.value] : []));
+    if (tokenPass) return { ok: false, auth: response.status >= 500 ? "unreachable" : "unknown", models, error: `${label} returned ${response.status}: ${detail}` };
     // A model-validation refusal still demonstrates that the endpoint reached the provider and the key was accepted.
     if (refusedForModel(response.status, detail)) {
       return { ok: true, auth: "ok", models, ...(modelsError ? { error: modelsError } : {}) };
@@ -3276,6 +3279,10 @@ export function startAdmin(deps: AdminDeps): Promise<{ port: number; close(): vo
         const provider = deps.config().providers[body.provider];
         if (!provider || (provider.type !== "openai-compatible" && provider.type !== "anthropic-compatible")) {
           sendJson(res, 400, { error: `provider "${body.provider}" is not openai-compatible or anthropic-compatible` });
+          return;
+        }
+        if (provider.preset === VERCEL_TOKEN_PASS) {
+          sendJson(res, 400, { error: "Token Pass uses the preset's model capabilities without inference probes" });
           return;
         }
         const jobId = startMeasureJob(body.provider, body.models as string[], deps);

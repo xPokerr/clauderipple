@@ -3621,6 +3621,7 @@ function isOllamaProvider(provider) {
  */
 async function startMeasurement(providerName, provider) {
   if (!provider || (provider.type !== "openai-compatible" && provider.type !== "anthropic-compatible")) return;
+  if (provider.preset === "vercel-token-pass") return;
   const ollama = isOllamaProvider(provider);
   const models = modelsOf(provider)
     .filter((model) => !model.wire || !model.effortLevels || (ollama && Array.isArray(model.effortLevels) && model.effortLevels.length === 0))
@@ -6275,6 +6276,7 @@ function openProviderForm(options) {
     el("h1", { id: "modal-title", text: existing ? t("providers.edit") : t("providers.addTitle") }),
     inputRow(t("providers.name"), nameInput, t("providers.nameHelp")),
     !isChatgpt ? el("div", { class: "form-field key-field" }, [el("span", { text: t("providers.apiKey") }), el("div", { class: "key-control" }, [keyInput, showKey]), el("small", { text: t("providers.keyHelp") })]) : null,
+    preset?.id === "vercel-token-pass" ? el("p", { class: "small" }, [el("a", { href: preset.docsUrl, target: "_blank", rel: "noreferrer", text: t("providers.tokenPassKey") })]) : null,
     isCustom ? inputRow(t("providers.wire"), formatSelect, t("providers.formatHelp")) : null,
     customUrlRow,
     ...chatgptFields,
@@ -6340,6 +6342,7 @@ function openProviderForm(options) {
   modelArea.addEventListener("change", () => { modelsEdited = true; });
   async function runProbe() {
     const draft = probeDraft();
+    if (preset?.id === "vercel-token-pass" && !normalizeKey(keyInput.value) && !existingKey) { toast(t("providers.keyRequired"), true); return; }
     if (!draft.url || !/^https?:\/\//.test(draft.url)) { toast(t("providers.urlRequired"), true); return; }
     probeButton.disabled = true;
     result.textContent = t("providers.checking");
@@ -6406,6 +6409,7 @@ function openProviderForm(options) {
     const typedName = nameInput.value.trim();
     if (!typedName) { toast(t("providers.nameRequired"), true); return; }
     const provider = draftProvider();
+    if (preset?.id === "vercel-token-pass" && !normalizeKey(keyInput.value) && !existingKey) { toast(t("providers.keyRequired"), true); return; }
     if (!isChatgpt && (!provider.url || !/^https?:\/\//.test(provider.url))) { toast(t("providers.urlRequired"), true); return; }
     // As in the Grok form: an open Clients-screen picker save lands first.
     await pickerSaving.catch(() => {});

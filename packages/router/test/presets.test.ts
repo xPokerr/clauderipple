@@ -2,6 +2,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PRESETS, presetUserAgent, withDefaultUserAgent } from "../src/presets.ts";
 
+test("Vercel Token Pass offers the featured models on Anthropic Messages with its own API key", () => {
+  const preset = PRESETS.find(p => p.id === "vercel-token-pass")!;
+  assert.ok(preset);
+  assert.equal(preset.kind, "anthropic-compatible");
+  assert.equal(preset.anthropicBaseUrl, "https://ai-gateway.vercel.sh");
+  assert.equal(preset.authHeader, "x-api-key");
+  assert.equal(preset.modelsUrl, undefined);
+  assert.equal(preset.fallbackModels.length, 9);
+  assert.ok(preset.fallbackModels.some(model => model.id === "deepseek/deepseek-v4.1-flash-1017"));
+});
+
 test("provider presets have documented essentials and unique ids", () => {
   const ids = new Set<string>();
   for (const preset of PRESETS) {
