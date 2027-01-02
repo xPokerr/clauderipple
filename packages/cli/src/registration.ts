@@ -40,6 +40,9 @@ export function registration(rt: Runtime, home: string, version: string, platfor
   return { program: launcherPath(home), args: [], bundleId: BUNDLE_ID, env: settingsEnv, bundle: { node: rt.node, script: rt.router, version, ...buildRegistration(rt, home) } };
 }
 
+// Read by ripple-switch before allowing the target CLI to repair a switched installation.
+export const SWITCH_TRAY_REGISTRATION = 1;
+
 function buildRegistration(rt: Runtime, home: string): { developmentBuild?: true; trayCli?: string } {
   try {
     const saved = JSON.parse(readText(path.join(home, "paths.json")) ?? "null");

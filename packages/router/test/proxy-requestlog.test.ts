@@ -388,7 +388,11 @@ test("a ChatGPT hosted search records the account that returned the results", as
 test("proxy generateImage records the image traffic, with usage on success and a failure record", async () => {
   const r = await rig();
   try {
-    const image = await r.proxy.generateImage({ prompt: "a boat", aspect: "square", format: "png", images: [{ mediaType: "image/png", data: "QUJD" }] }, undefined, { session: "session-1" });
+    const pending = r.proxy.generateImage({ prompt: "a boat", aspect: "square", format: "png", images: [{ mediaType: "image/png", data: "QUJD" }] }, undefined, { session: "session-1" });
+    assert.equal(r.proxy.stats.messagesInFlight, 0);
+    assert.equal(r.proxy.imageCalls, 1);
+    const image = await pending;
+    assert.equal(r.proxy.imageCalls, 0);
     assert.equal(image.data.toString(), "PNGDATA");
     assert.deepEqual(image.usage, { input: 10, cached: 0, output: 2 });
     const record = r.requests.list(1, { kind: "image" })[0]!;

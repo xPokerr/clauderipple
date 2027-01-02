@@ -5,8 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { bundlePath, launcherPath, launcherScript } from "../src/bundle.ts";
+import { bundlePath, launcherPath, launcherScript, writeBundle } from "../src/bundle.ts";
 import { registration, writePaths } from "../src/registration.ts";
+import { readRestartState } from "../src/router-state.ts";
 import { ownersPath } from "../src/owners.ts";
 import { rippleSwitch } from "../src/ripple-switch.ts";
 import type { SwitchOps } from "../src/ripple-switch.ts";
@@ -34,6 +35,7 @@ function fixture(t: TestContext) {
   for (const repo of [main, dev]) {
     for (const rel of ["package.json", "package-lock.json", "packages/router/src/index.ts", "packages/cli/src/index.ts", "packages/cli/src/hooks/agent-title.ts", "packages/mod/.claude-plugin/plugin.json"]) put(path.join(repo, rel), "{}");
   }
+  put(path.join(dev, "packages/cli/src/registration.ts"), fs.readFileSync(new URL("../src/registration.ts", import.meta.url), "utf8"));
   put(node, '#!/bin/sh\nprintf "%s\\n" "$@"\n');
   fs.chmodSync(node, 0o700);
   put(config, '{"listen":{"port":18103,"openaiPort":18109},"admin":{"port":18107}}');
@@ -45,7 +47,7 @@ function fixture(t: TestContext) {
   put(signature, "original signature");
   const tracked = [paths, settings, ownersPath(settings), launcher, signature, config];
   const bytes = () => tracked.map(get);
-  const state = { running: { pid: 100, command: cmd(main) } as { pid: number; command: string } | null, restarts: 0, checks: 0, busy: 0, busyAfterSign: false, foreign: false, deps: true, fail: "" };
+  const state = { running: { pid: 100, command: cmd(main) } as { pid: number; command: string } | null, restarts: 0, checks: 0, busy: 0, imageCalls: 0 as number | undefined, busyAfterSign: false, foreign: false, deps: true, fail: "" };
   const lines: string[] = [];
   const ops: SwitchOps = {
     process: () => state.running,
@@ -57,7 +59,10 @@ function fixture(t: TestContext) {
     },
     ready: () => !["ports", "idle kickstart"].includes(state.fail) || state.restarts !== 1,
     identity: (_home, pid) => state.foreign || (state.fail === "foreign replacement" && pid === 101) ? "other" : "ours",
-    activity: () => { state.checks++; return state.busy; },
+    activity: () => {
+      state.checks++;
+      return readRestartState(home, () => ({ agyTurns: 0, pid: state.running?.pid ?? null, turns: "", modelCalls: state.busy, imageCalls: state.imageCalls }), "");
+    },
     restart(seen, commands, beforeSignal) {
       assert.equal(seen, home);
       assert.deepEqual(new Set(commands), new Set([cmd(main), cmd(dev)]));
@@ -114,6 +119,22 @@ test("switches main → dev → main, preserving unrelated registration and sett
   assert.equal(f.state.restarts, 2);
 });
 
+test("rebuilding the launcher from the active dev CLI registration keeps the main tray", t => {
+  const f = fixture(t);
+  f.run("dev");
+  const home = path.dirname(f.paths);
+  const rt = { ...JSON.parse(f.get(f.paths)), packaged: false };
+  assert.equal(rt.cli, path.join(f.dev, "packages/cli/src/index.ts"));
+  const reg = registration(rt, home, "0.0.0", "darwin");
+  assert.ok(reg.bundle);
+  fs.unlinkSync(f.launcher);
+  writePaths(rt, home);
+  writeBundle({ home, ...reg.bundle }, () => {});
+  assert.match(f.get(f.launcher), /CLAUDERIPPLE_DEV_BUILD=1/);
+  assert.equal(execFileSync(f.launcher, [], { encoding: "utf8" }), `${rt.router}\n`);
+  assert.equal(execFileSync(f.launcher, ["tray"], { encoding: "utf8" }), `${path.join(f.main, "packages/cli/src/index.ts")}\ntray\n--at-login\n`);
+});
+
 test("busy abort retries without changing files; --force skips activity only", t => {
   const f = fixture(t);
   const before = f.bytes();
@@ -125,6 +146,26 @@ test("busy abort retries without changing files; --force skips activity only", t
   f.run("dev", true);
   assert.equal(f.state.checks, 3);
   assert.equal(f.state.restarts, 1);
+});
+
+test("image-only activity makes a normal switch wait; an older report cannot prove idle", t => {
+  const f = fixture(t);
+  const before = f.bytes();
+  f.state.imageCalls = 1;
+  assert.throws(() => f.run("dev"), /still busy/);
+  f.state.imageCalls = undefined;
+  assert.throws(() => f.run("dev"), /Cannot verify router activity/);
+  assert.equal(f.state.restarts, 0);
+  assert.deepEqual(f.bytes(), before);
+});
+
+test("even --force rejects a dev checkout whose Repair cannot preserve the login tray", t => {
+  const f = fixture(t);
+  const before = f.bytes();
+  fs.writeFileSync(path.join(f.dev, "packages/cli/src/registration.ts"), "// Older Repair code");
+  assert.throws(() => f.run("dev", true), /Update the dev checkout.*Repair/);
+  assert.equal(f.state.restarts, 0);
+  assert.deepEqual(f.bytes(), before);
 });
 
 test("activity after signing restores files without stopping the router", t => {

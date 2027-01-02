@@ -6,9 +6,10 @@ import { fileURLToPath } from "node:url";
 import { bundlePath, BUNDLE_ID, launcherPath, launcherScript } from "./bundle.ts";
 import { agentOwnership, agentPid, LABEL, launchctl, restartAgent } from "./launchd.ts";
 import { claimedElsewhere, ownerHomeKey, ownersPath, readOwners } from "./owners.ts";
-import { plistProgramArguments } from "./registration.ts";
+import { plistProgramArguments, SWITCH_TRAY_REGISTRATION } from "./registration.ts";
 import { plistEnvironment } from "./ownership.ts";
 import { listenPids, probeRestart, readRestartState, routerIdentity } from "./router-state.ts";
+import type { RestartLook } from "./router-state.ts";
 import { DEFAULTS } from "../../router/src/config.ts";
 import { withFileLock } from "../../router/src/locked-file.ts";
 
@@ -32,7 +33,7 @@ export type SwitchOps = {
   deps: (repo: string) => boolean;
   ownedPorts: (pid: number, ports: Ports) => boolean;
   identity: (home: string, pid: number) => ReturnType<typeof routerIdentity>;
-  activity: (home: string, pid: number) => number | null;
+  activity: (home: string) => RestartLook;
   ready: (pid: number, ports: Ports) => boolean;
   restart: (home: string, knownCommands: readonly string[], beforeSignal: (pid: number) => void) => boolean;
   sign: (app: string) => void;
@@ -72,14 +73,8 @@ const mac: SwitchOps = {
     return owners?.length === 1 && owners[0] === pid;
   }),
   identity: (home, pid) => routerIdentity(home, { expectedPid: pid }),
-  activity(home, pid) {
-    // Do not exclude the caller's turn: a normal switch must not interrupt that turn either.
-    const state = readRestartState(home, probeRestart, "");
-    if (!state || typeof state !== "object" || state.pid !== pid) return null;
-    const { agyTurns, modelCalls } = state;
-    if (!Number.isSafeInteger(agyTurns) || agyTurns < 0 || modelCalls === undefined || !Number.isSafeInteger(modelCalls) || modelCalls < 0) return null;
-    return agyTurns + modelCalls;
-  },
+  // Do not exclude the caller's turn: a normal switch must not interrupt that turn either.
+  activity: home => readRestartState(home, probeRestart, ""),
   ready(pid, ports) {
     if (!mac.ownedPorts(pid, ports)) return false;
     const admin = probeRestart(`http://127.0.0.1:${ports.admin}/api/restart`, 1_000);
@@ -161,6 +156,13 @@ export function rippleSwitch(mode: Mode | "status", force = false, user = os.hom
   for (const file of ["package.json", "package-lock.json", ...Object.values(rel), `${MOD}/.claude-plugin/plugin.json`]) {
     if (!fs.statSync(within(repo, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Target checkout missing ${within(repo, file)}. Restore the ${mode} checkout at ${repo}.`);
   }
+  if (mode === "dev") {
+    const registration = within(repo, "packages/cli/src/registration.ts");
+    const capability = `export const SWITCH_TRAY_REGISTRATION = ${SWITCH_TRAY_REGISTRATION};`;
+    if (!fs.statSync(registration, { throwIfNoEntry: false })?.isFile() || !read(registration).split(/\r?\n/).includes(capability)) {
+      throw new Error("Update the dev checkout to a version whose Repair preserves the main login tray; no files changed.");
+    }
+  }
   const trayCli = within(repos.main, rel.cli);
   if (!fs.statSync(trayCli, { throwIfNoEntry: false })?.isFile()) throw new Error(`Main checkout is missing the tray entry point: ${trayCli}`);
   if (!ops.deps(repo)) throw new Error(`Cannot verify target dependencies. With Node 24+ and npm on PATH, run: cd ${shellQuote(repo)} && npm ci`);
@@ -168,10 +170,17 @@ export function rippleSwitch(mode: Mode | "status", force = false, user = os.hom
   const ports = portsFor(home);
   if (ops.identity(home, current.pid) !== "ours") throw new Error("Cannot verify the router installation ID and PID; no files changed.");
   if (!ops.ownedPorts(current.pid, ports)) throw new Error("The running router does not own all configured ports; no files changed.");
+  const activityFor = (pid: number) => {
+    const state = ops.activity(home);
+    if (!state || typeof state !== "object" || state.pid !== pid) return null;
+    const { agyTurns, modelCalls, imageCalls } = state;
+    if (modelCalls === undefined || imageCalls === undefined || ![agyTurns, modelCalls, imageCalls].every(n => Number.isSafeInteger(n) && n >= 0)) return null;
+    return agyTurns + modelCalls + imageCalls;
+  };
   if (!force) {
     let activity: number | null = null;
     for (let i = 0; i < 3; i++) {
-      activity = ops.activity(home, current.pid);
+      activity = activityFor(current.pid);
       if (activity === 0) break;
       if (i === 0) ops.print("Waiting briefly for the router to become idle…");
       if (i < 2) ops.sleep(1_000);
@@ -242,7 +251,7 @@ export function rippleSwitch(mode: Mode | "status", force = false, user = os.hom
     const targetCommand = command(repo);
     const commands = [liveCommand, targetCommand];
     const requireIdle = (pid: number) => {
-      if (!force && ops.activity(home, pid) !== 0) throw new Error("Router became busy or activity could not be verified; not stopping it.");
+      if (!force && activityFor(pid) !== 0) throw new Error("Router became busy or activity could not be verified; not stopping it.");
     };
     const verified = (proc: Process, expected: string) => proc.command === expected && ops.ready(proc.pid, ports)
       && ops.identity(home, proc.pid) === "ours" && ops.process()?.pid === proc.pid;

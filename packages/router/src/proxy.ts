@@ -393,6 +393,7 @@ export class Proxy {
   readonly rows = new PendingRowWrites();
   /** Images being generated (`/api/image`): not on this server's sockets, but drain() waits for them. */
   private imagesInFlight = 0;
+  get imageCalls(): number { return this.imagesInFlight; }
   private readonly server: net.Server;
   private readonly httpServer: http.Server;
   private upstreamAgentFor?: { key: string; agent: https.Agent };
