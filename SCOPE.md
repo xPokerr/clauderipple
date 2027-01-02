@@ -33,3 +33,12 @@ cache), instead of the plugin's single active account for everything.
 1. Select and persist Command Code in the Jev source selector, keeping existing defaults.
 2. Use the connected subscription for effort judging and the existing Jev test without new login, keys or secret copies.
 3. Test missing account and failure fallback, existing sources and UI. No live changes.
+
+# Desktop dev badge
+
+## Now
+- Show `dev` at the bottom right of the desktop band only for source checkouts started with `CLAUDERIPPLE_DEV_BUILD=1`.
+
+## Progress
+- Verified the badge offline: typecheck, source-build detection, the admin response, and desktop rendering passed.
+- Tried and dropped the light worker tool profile: real sessions already defer MCP tools (last commit with the profile: `9f377af8`).

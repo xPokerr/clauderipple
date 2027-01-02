@@ -57,6 +57,7 @@ async function setNotice($: EngineInterface, kind: 'down' | 'restart' | null): P
 }
 const phoneQueue = atom({ plugin: 'ripple', key: 'phoneQueue' } as const, null)
 const last = atom({ plugin: 'ripple', key: 'last' } as const, null)
+const developmentBuild = atom({ plugin: 'ripple', key: 'developmentBuild' } as const, false)
 /** What this chat's running Antigravity agent turn is doing now, one line from the router's request poll; null when nothing. */
 const progress = atom({ plugin: 'ripple', key: 'progress' } as const, null)
 const requests = atom({ plugin: 'ripple', key: 'requests' } as const, [])
@@ -794,9 +795,17 @@ async function refreshRouter($: EngineInterface): Promise<void> {
     // pane's cards read the router's worker turns from it (agent-live.ts).
     const hidden = !open && await read($, bandHidden)
     if (hidden && !(await read($, agents)).some(a => a.state === 'running') && !Object.keys(await read($, agentLive)).length) { await setNotice($, null); return }
-    const own = await $.http.fetch(`${admin}/api/requests?kind=messages&n=${hidden ? 1 : open ? 60 : 20}&session=${encodeURIComponent(session)}`)
-    if (!own.ok) throw new Error(t(language, 'commands.routerHttp', { status: own.status }))
-    const answer: unknown = JSON.parse(own.text)
+    let answer: unknown
+    try {
+      const own = await $.http.fetch(`${admin}/api/requests?kind=messages&n=${hidden ? 1 : open ? 60 : 20}&session=${encodeURIComponent(session)}`)
+      if (!own.ok) throw new Error(t(language, 'commands.routerHttp', { status: own.status }))
+      answer = JSON.parse(own.text)
+    } catch (error) {
+      if (await read($, developmentBuild)) await update($, developmentBuild, () => false)
+      throw error
+    }
+    const build = object(answer).developmentBuild === true
+    if (build !== await read($, developmentBuild)) await update($, developmentBuild, () => build)
     await followAgentLive($, answer)
     if (hidden) { await setNotice($, null); return }
     const mine = (object(answer).requests ?? []) as StatusRequest[]
@@ -3523,6 +3532,7 @@ async function dashboard($: EngineInterface, working: boolean): Promise<Dashboar
     context: await read($, context), cache: await read($, cache), warm: { ...w, on: await keepWarmOn($, s), ...(await read($, warmHere) !== null ? { here: true } : {}) },
     ...(agy ? { agy: true } : {}),
     persistent: await read($, persistent),
+    developmentBuild: await read($, developmentBuild),
     limit: l ? { ...l, save: saving } : null, route: record ? routeOf(record) : null, notice: await read($, line), noticeKind: await read($, lineKind),
     limits: await read($, limits) ?? [],
     claudeProviders: await read($, limitsClaude),
@@ -3914,6 +3924,7 @@ export const register: Register = on => {
     const result = await next(e)
     jevBlips = 0
     seatTold.clear()
+    if (await read($, developmentBuild)) await update($, developmentBuild, () => false)
     await bindCount($)
     try {
       // A failure here must not cost the commands: without them there is no /ripple to look with.

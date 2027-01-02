@@ -2552,10 +2552,13 @@ test("GET /api/requests filters newest records and returns a summary", async () 
     const reloaded = new RequestLog(path.join(home, "logs", "requests.jsonl"));
     const cfg = makeCfg({ admin: { port: 0 } });
     const log = new Logger(null, 1_000_000, 1, false);
-    const extra = await startAdmin({ config: () => cfg, configFile: path.join(home, "extra-config.json"), log, stats: () => ({ inFlight: 0, messagesInFlight: 0, started: 0, completed: 0, failed: 0 }), health: () => 0, version: "test", requests: reloaded });
+    const extra = await startAdmin({ config: () => cfg, configFile: path.join(home, "extra-config.json"), log, stats: () => ({ inFlight: 0, messagesInFlight: 0, started: 0, completed: 0, failed: 0 }), health: () => 0, version: "test", developmentBuild: true, requests: reloaded });
     try {
       const list = await fetch(`${base()}:${extra.port}/api/requests?n=5&kind=messages`);
-      assert.deepEqual((await list.json() as { requests: { id: string }[] }).requests.map((r) => r.id), ["older"]);
+      const answer = await list.json() as { developmentBuild?: boolean; requests: { id: string }[] };
+      assert.equal(answer.developmentBuild, true);
+      assert.deepEqual(answer.requests.map((r) => r.id), ["older"]);
+      assert.equal((await (await fetch(`${base()}:${port}/api/requests`)).json() as { developmentBuild?: boolean }).developmentBuild, undefined);
       const summary = await fetch(`${base()}:${extra.port}/api/requests/summary?since=3600`);
       const body = await summary.json() as { total: { count: number; ok: number; failed: number; cached: number } };
       assert.deepEqual(body.total, { count: 2, ok: 1, failed: 1, input: 20, cached: 80, cacheWrite: 0, output: 7, cacheHitPercent: 80, avgMs: 200, conversationTokens: 107, ungroupedRequests: 1, costUsd: 0, unpricedRequests: 1, estimatedRequests: 0 });

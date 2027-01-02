@@ -407,6 +407,10 @@ request went, and a `Pane` holds the request log.
   so rather than show another session's route.
 - **The display only reads** the admin API (port from `config.json` as
   `adminPort` works it out).
+- **Development badge.** A router started from a source checkout with
+  `CLAUDERIPPLE_DEV_BUILD=1` reports `developmentBuild: true` in `/api/requests`.
+  The desktop band shows a small `dev` at the bottom right; packaged builds,
+  unflagged checkouts, and other surfaces do not show it.
 - **It also sets worker spawns right** (`hooks/worker.ts`, `agent.spawn`), for
   the agents named in `generated-agents.json` only. A `model` argument on the
   Agent call is replaced by the agent file's own id (a Claude alias there ran

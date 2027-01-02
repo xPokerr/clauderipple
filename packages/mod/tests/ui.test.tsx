@@ -17,7 +17,7 @@ import { DONE_SHOWN, cardRows, renderAgents, talkOf, timeCells } from '../hooks/
 import { chOf, displayWidth } from '../hooks/ui/theme'
 import { commandLine, editLines, runDiff, runSummary, shortPath, toolDetail } from '../hooks/ui/tools'
 import { renderAlert } from '../hooks/ui/alerts'
-import { BAND_SIGNAL, SIGNAL_CELLS, bandMood, besideBand, limitItemCells, modeLabel, renderBand, renderFooter, routeFact } from '../hooks/ui/band'
+import { BAND_SIGNAL, SIGNAL_CELLS, bandMood, bandShownLimits, besideBand, limitItemCells, modeLabel, renderBand, renderFooter, routeFact } from '../hooks/ui/band'
 import { renderLimits } from '../hooks/ui/limits'
 import { renderPhoneQueue } from '../hooks/ui/queue'
 import { signalSource } from '../hooks/ui/parts'
@@ -217,6 +217,20 @@ test('the band draws on both surfaces and its controls reach their callbacks', a
   expect(calls.filter(c => c === 'handoff').length).toBe(2)
   expect(calls.filter(c => c === 'menu').length).toBe(1)
   expect(calls.filter(c => c === 'pick:["low"]').length).toBe(2)
+})
+
+test('only the desktop development band reserves a second-row badge', async ($, on) => {
+  const noop = () => undefined
+  const actions = { toggleAuto: noop, toggleWarm: noop, compact: noop, clear: noop, handoff: noop, toggleLog: noop, toggleAgents: noop, openSettings: noop, toggleEffortMenu: noop, togglePersistent: noop, pickEffort: noop }
+  drawPane(on, 'development', (el, surface) => renderBand(el, frameOf(surface, 60), { ...DASH, developmentBuild: true }, actions))
+  drawPane(on, 'release', (el, surface) => renderBand(el, frameOf(surface, 60), { ...DASH, developmentBuild: false }, actions))
+  drawPane(on, 'unknown', (el, surface) => renderBand(el, frameOf(surface, 60), DASH, actions))
+  for (const [id, surface, shown] of [['development', 'desktop', true], ['release', 'desktop', false], ['unknown', 'desktop', false], ['development', 'terminal', false]] as const) {
+    const ui = await mount($, id, surface, 60)
+    expect(!!await ui.find({ key: 'band-dev-row' })).toBe(shown)
+    expect(!!await ui.find({ type: 'Text', text: 'dev' })).toBe(shown)
+    await ui.unmount()
+  }
 })
 
 test('the band draws the same markup for the same view', async ($, on) => {
@@ -1942,11 +1956,18 @@ test('the limits row drops inline forecasts before window labels and keeps both 
   ]
   const actions = { ...BAND_ACTIONS, toggleLimits: () => undefined }
   const view: DashboardView = { ...DASH, extras: ['limits'], limits }
+  const narrow = Array.from({ length: 71 }, (_, i) => 30 + i).find(columns => bandShownLimits(frameOf('desktop', columns), view).some(p => p === 2 || p === 81 || p === 91) && bandShownLimits(frameOf('desktop', columns), view).some(p => p === 20 || p === 3))!
+  const dev = { ...view, developmentBuild: true }
+  expect(bandShownLimits(frameOf('desktop', narrow), dev)).toEqual(bandShownLimits(frameOf('desktop', narrow), view))
+  drawPane(on, 'narrow-dev', el => renderBand(el, frameOf('desktop', narrow), dev, actions))
   const widths = [50, 86, 100]
   for (const columns of widths) drawPane(on, 'command-' + columns, el => renderBand(el, frameOf('desktop', columns), view, actions))
   drawPane(on, 'command-only-tip', el => renderBand(el, frameOf('desktop', 100), { ...view, bandLimits: [{ provider: 'chatgpt', show: 'off' }] }, actions))
   const bothPace = limits.map(item => item.provider === 'chatgpt' && item.kind === 'five_hour' ? { ...item, resetsAt: undefined, exhaustsAt: NOW + 57 * 60_000 } : item)
   drawPane(on, 'both-pace-tip', el => renderBand(el, frameOf('desktop', 72), { ...view, limits: bothPace }, actions))
+  const narrowDev = await mount($, 'narrow-dev', 'desktop', narrow)
+  expect(!!await narrowDev.find({ key: 'band-dev-row' })).toBe(true)
+  await narrowDev.unmount()
   for (const columns of widths) {
     const ui = await mount($, 'command-' + columns, 'desktop', columns)
     const texts = (await ui.findAll({ type: 'Text' })).map(x => String(x.text))

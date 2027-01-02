@@ -31,7 +31,7 @@ import { loadModelCatalog } from "./catalog.ts";
 import { openRequestLog } from "./requestlog.ts";
 import { OpenAiIngress } from "./ingress/server.ts";
 import { ObservedClaudeCodeAuth } from "./providers/anthropic-observed.ts";
-import { VERSION } from "./version.ts";
+import { VERSION, isDevelopmentBuild } from "./version.ts";
 import { allowLongSilences } from "./providers/retry.ts";
 import { assetsFingerprint, readLocalAssets, spawnSsh, syncRemoteAssets } from "./remote-host.ts";
 import { RemoteTunnels, proxyConnectHost } from "./remote-tunnel.ts";
@@ -360,6 +360,7 @@ proxy
       providerHealth: () => proxy.providerHealth.snapshot(),
       modelHealth: () => proxy.modelHealth.snapshot(),
       version: VERSION,
+      developmentBuild: isDevelopmentBuild(),
       requests,
       compactPick: (session, model) => model === null ? proxy.compactPicks.clear(session) : proxy.compactPicks.set(session, model),
       agentProgress: (session) => proxy.agentProgress.get(session),

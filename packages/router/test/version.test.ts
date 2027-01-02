@@ -6,7 +6,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { VERSION } from "../src/version.ts";
+import { VERSION, isDevelopmentBuild } from "../src/version.ts";
+
+test("only an explicitly opted-in source router is a development build", () => {
+  assert.equal(isDevelopmentBuild(undefined, ""), false);
+  assert.equal(isDevelopmentBuild(undefined, "true"), false);
+  assert.equal(isDevelopmentBuild(undefined, "1"), true);
+  assert.equal(isDevelopmentBuild(new URL("../src/version.js", import.meta.url).href, "1"), false);
+  assert.equal(isDevelopmentBuild(new URL("../missing/src/version.ts", import.meta.url).href, "1"), false);
+  assert.equal(isDevelopmentBuild(new URL("../../app/src/version.ts", import.meta.url).href, "1"), false);
+});
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 

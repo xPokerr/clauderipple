@@ -589,6 +589,7 @@ declare module 'claude-code' {
       /** What the phone queued for this chat, from the host's queue.json; null when nothing. */
       phoneQueue: { count: number; first: string } | null
       last: StatusRequest | null
+      developmentBuild: boolean
       /** The router's live step of this chat's running Antigravity agent turn (`/api/requests?session=` `live.line`); null when none. */
       progress: string | null
       requests: StatusRequest[]

@@ -390,7 +390,9 @@ you map go to your provider, everything else goes to Anthropic byte for byte.
 - **Subagent name tags.** The background-task panel shows `Terra·high · Review`
   instead of a generic "Agent".
 - **The ripple mod, above the prompt.** A band shows the reasoning effort, context, cache
-  timer, and which model answered your last request with its cache hit. A small judge
+  timer, and which model answered your last request with its cache hit. On desktop,
+  a small `dev` badge appears at the bottom right when the router runs from a source
+  checkout with `CLAUDERIPPLE_DEV_BUILD=1`; packaged builds never show it. A small judge
   model (Haiku 5.5 or Jev) reads each prompt with the recent turns and sets the effort,
   low through max, and asking for a level in chat ("use xhigh for this") sets it for that
   message, within the subscription-saving cap if you turned that on. Delegated
