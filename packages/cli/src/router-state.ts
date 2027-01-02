@@ -164,6 +164,7 @@ export type RestartOptions = {
   waitMs?: number;
   onProgress?: (msg: string) => void;
   identityWait?: IdentityWait;
+  beforeSignal?: (pid: number) => void;
 };
 
 /**
@@ -172,7 +173,7 @@ export type RestartOptions = {
  * one phrase.
  */
 export type RestartState = {
-  agyTurns: number; pid: number | null; turns: string;
+  agyTurns: number; pid: number | null; turns: string; modelCalls?: number; imageCalls?: number; heldCalls?: number;
   /**
    * This restart runs inside an agy turn (`AGY_TURN_ENV`) that is still running: the router left it out
    * of `agyTurns`, and the restart will cut it.
@@ -284,7 +285,13 @@ export function readRestartState(home: string = homeDir(), probe: RestartProbe =
   if (state === "missing" || typeof state.agyTurns !== "number") return legacyRestartState(home, status, foreign);
   const pid = Number(state.pid);
   const base = { pid: Number.isSafeInteger(pid) && pid > 0 ? pid : null, turns: typeof state.turns === "string" ? state.turns : "" };
-  return { agyTurns: state.agyTurns, ...base, ...(typeof state.excluded === "number" && state.excluded > 0 ? { self: true as const } : {}) };
+  return {
+    agyTurns: state.agyTurns, ...base,
+    ...(typeof state.modelCalls === "number" ? { modelCalls: state.modelCalls } : {}),
+    ...(typeof state.imageCalls === "number" ? { imageCalls: state.imageCalls } : {}),
+    ...(typeof state.heldCalls === "number" ? { heldCalls: state.heldCalls } : {}),
+    ...(typeof state.excluded === "number" && state.excluded > 0 ? { self: true as const } : {}),
+  };
 }
 
 /**

@@ -579,6 +579,29 @@ Other commands: `status`, `start`, `stop`, `restart`, `logs -f`, `login`, `logou
 `codex on|off`, `update`, `image "<prompt>"`.
 </details>
 
+### Switch the owner's macOS source checkout
+
+From the worktree that contains this command, run `./bin/ripple-switch status`,
+`./bin/ripple-switch dev`, or `./bin/ripple-switch main`. It is for the owner's
+existing source LaunchAgent: `~/clauderipple` (main) and
+`~/Coding/experiments/clauderipple/clauderipple-worktrees/dev` (dev). Run `npm ci`
+in the target checkout first if the command reports missing dependencies.
+
+The dev checkout must support preserving the main tray during Repair. Switch
+when idle: the command checks model calls (including any held for a network change),
+image requests and Antigravity turns again before stopping the router. If an older
+router cannot report all of these, update it first;
+`--force` bypasses the activity check and can interrupt work. Custom
+`CLAUDE_SETTINGS_PATH` registrations are not supported. The admin status can refresh provider health or quota, but the switch
+sends no inference requests. The router restarts and shares the same accounts,
+config, CA and logs; only use a dev checkout you trust with that state. A failed
+start restores the registration and verifies the previous router, or reports
+that rollback could not be verified. Do not interrupt a switch or run it
+alongside another installer or router control command.
+
+Start a new Claude Code session afterward. For the band, quit and reopen Claude
+Desktop yourself. The tray still starts from the main checkout at login.
+
 ## Clients
 
 ### Claude Desktop

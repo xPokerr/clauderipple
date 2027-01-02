@@ -31,6 +31,8 @@ const cli = installFakeAgy(path.join(root, "bin"));
 let state = "";
 let counter = 0;
 beforeEach(() => {
+  // The pool must only see accounts created by the test.
+  delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
   state = fs.mkdtempSync(path.join(root, `state-${++counter}-`));
   process.env.RIPPLE_TEST_AGY_STATE = state;
 });
@@ -71,6 +73,7 @@ async function rig(providers: Config["providers"], routes: Config["routes"] = {}
     health: new UpstreamHealth(() => 100, () => {}),
     home,
     requests,
+    claudeCodeCredentialReaders: { keychain: () => null, credentialsFile: () => null },
     agentDir: path.join(home, "agents"),
     claudeHome: home,
     antigravityAgent: { holdMs: 5_000, settleMs: 500, watchdogMs: 10_000, callPollMs: 40 },

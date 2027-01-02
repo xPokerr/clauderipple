@@ -405,7 +405,7 @@ proxy
       image: (req, signal, meta) => proxy.generateImage(req, signal, meta),
       modelCatalog: () => loadModelCatalog(),
       shutdown: () => beginDrain("shutdown requested"),
-      restartState: (exclude) => restartReport(proxy.agyTurns(), process.pid, Date.now(), exclude),
+      restartState: (exclude) => ({ ...restartReport(proxy.agyTurns(), process.pid, Date.now(), exclude), modelCalls: activity().inFlight, imageCalls: proxy.imageCalls, heldCalls: hold.waiting }),
       notePermissionMode: (session, mode, turnId) => proxy.notePermissionMode(session, mode, turnId),
       noteAgySteer: (session, stop, turnId) => proxy.noteAgySteer(session, stop, turnId),
       remote: {

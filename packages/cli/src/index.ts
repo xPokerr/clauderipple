@@ -258,7 +258,7 @@ async function install(): Promise<void> {
   // registration.ts holds the mapping, so `repair` registers exactly the same thing.
   const reg = registration(installedRuntime, home, VERSION);
   if (reg.bundle) {
-    const launcher = writeBundle({ home, node: reg.bundle.node, script: reg.bundle.script, version: reg.bundle.version });
+    const launcher = writeBundle({ home, ...reg.bundle });
     console.log(`✓ background item bundle written: ${path.dirname(path.dirname(path.dirname(launcher)))} (shows as "ClaudeRipple" in Login Items)`);
   }
   const plist = installAgent({ program: reg.program, args: reg.args, bundleId: reg.bundleId, home, env: reg.env });
