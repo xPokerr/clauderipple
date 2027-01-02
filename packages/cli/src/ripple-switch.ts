@@ -173,9 +173,9 @@ export function rippleSwitch(mode: Mode | "status", force = false, user = os.hom
   const activityFor = (pid: number) => {
     const state = ops.activity(home);
     if (!state || typeof state !== "object" || state.pid !== pid) return null;
-    const { agyTurns, modelCalls, imageCalls } = state;
-    if (modelCalls === undefined || imageCalls === undefined || ![agyTurns, modelCalls, imageCalls].every(n => Number.isSafeInteger(n) && n >= 0)) return null;
-    return agyTurns + modelCalls + imageCalls;
+    const { agyTurns, modelCalls, imageCalls, heldCalls } = state;
+    if (modelCalls === undefined || imageCalls === undefined || heldCalls === undefined || ![agyTurns, modelCalls, imageCalls, heldCalls].every(n => Number.isSafeInteger(n) && n >= 0)) return null;
+    return agyTurns + modelCalls + imageCalls + heldCalls;
   };
   if (!force) {
     let activity: number | null = null;

@@ -173,7 +173,7 @@ export type RestartOptions = {
  * one phrase.
  */
 export type RestartState = {
-  agyTurns: number; pid: number | null; turns: string; modelCalls?: number; imageCalls?: number;
+  agyTurns: number; pid: number | null; turns: string; modelCalls?: number; imageCalls?: number; heldCalls?: number;
   /**
    * This restart runs inside an agy turn (`AGY_TURN_ENV`) that is still running: the router left it out
    * of `agyTurns`, and the restart will cut it.
@@ -289,6 +289,7 @@ export function readRestartState(home: string = homeDir(), probe: RestartProbe =
     agyTurns: state.agyTurns, ...base,
     ...(typeof state.modelCalls === "number" ? { modelCalls: state.modelCalls } : {}),
     ...(typeof state.imageCalls === "number" ? { imageCalls: state.imageCalls } : {}),
+    ...(typeof state.heldCalls === "number" ? { heldCalls: state.heldCalls } : {}),
     ...(typeof state.excluded === "number" && state.excluded > 0 ? { self: true as const } : {}),
   };
 }

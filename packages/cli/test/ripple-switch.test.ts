@@ -8,6 +8,7 @@ import type { TestContext } from "node:test";
 import { bundlePath, launcherPath, launcherScript, writeBundle } from "../src/bundle.ts";
 import { registration, writePaths } from "../src/registration.ts";
 import { readRestartState } from "../src/router-state.ts";
+import { HoldGate } from "../../router/src/hold.ts";
 import { ownersPath } from "../src/owners.ts";
 import { rippleSwitch } from "../src/ripple-switch.ts";
 import type { SwitchOps } from "../src/ripple-switch.ts";
@@ -48,6 +49,8 @@ function fixture(t: TestContext) {
   const tracked = [paths, settings, ownersPath(settings), launcher, signature, config];
   const bytes = () => tracked.map(get);
   const state = { running: { pid: 100, command: cmd(main) } as { pid: number; command: string } | null, restarts: 0, checks: 0, busy: 0, imageCalls: 0 as number | undefined, busyAfterSign: false, foreign: false, deps: true, fail: "" };
+  const hold = new HoldGate();
+  t.after(() => hold.close());
   const lines: string[] = [];
   const ops: SwitchOps = {
     process: () => state.running,
@@ -61,7 +64,7 @@ function fixture(t: TestContext) {
     identity: (_home, pid) => state.foreign || (state.fail === "foreign replacement" && pid === 101) ? "other" : "ours",
     activity: () => {
       state.checks++;
-      return readRestartState(home, () => ({ agyTurns: 0, pid: state.running?.pid ?? null, turns: "", modelCalls: state.busy, imageCalls: state.imageCalls }), "");
+      return readRestartState(home, () => ({ agyTurns: 0, pid: state.running?.pid ?? null, turns: "", modelCalls: state.busy, imageCalls: state.imageCalls, heldCalls: hold.waiting }), "");
     },
     restart(seen, commands, beforeSignal) {
       assert.equal(seen, home);
@@ -86,7 +89,7 @@ function fixture(t: TestContext) {
     print: line => lines.push(line),
   };
   const run = (mode: "main" | "dev" | "status", force = false) => rippleSwitch(mode, force, user, ops);
-  return { run, state, lines, main, dev, mod, launcher, settings, paths, get, bytes, cmd, tracked };
+  return { run, ops, state, hold, lines, main, dev, mod, launcher, settings, paths, get, bytes, cmd, tracked };
 }
 
 test("switches main → dev → main, preserving unrelated registration and settings", t => {
@@ -146,6 +149,29 @@ test("busy abort retries without changing files; --force skips activity only", t
   f.run("dev", true);
   assert.equal(f.state.checks, 3);
   assert.equal(f.state.restarts, 1);
+});
+
+test("model calls held for a network change prevent a normal switch before and after signing", t => {
+  const f = fixture(t);
+  const before = f.bytes();
+  f.hold.engage("Wi-Fi return", 10_000);
+  void f.hold.wait();
+  assert.throws(() => f.run("dev"), /still busy/);
+  f.hold.release();
+
+  const sign = f.ops.sign;
+  f.ops.sign = app => {
+    sign(app);
+    f.hold.engage("Wi-Fi return", 10_000);
+    void f.hold.wait();
+  };
+  assert.throws(() => f.run("dev"), /became busy/);
+  assert.equal(f.state.restarts, 0);
+  assert.deepEqual(f.bytes(), before);
+
+  // A router that reports images, but predates the held-call counter, cannot prove idle either.
+  f.ops.activity = () => ({ pid: f.state.running?.pid ?? null, agyTurns: 0, turns: "", modelCalls: 0, imageCalls: 0 });
+  assert.throws(() => f.run("dev"), /Cannot verify router activity/);
 });
 
 test("image-only activity makes a normal switch wait; an older report cannot prove idle", t => {

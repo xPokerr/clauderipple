@@ -43,7 +43,7 @@ export type AgyTurnInfo = {
  * restart reaches agy as the next message of the same agy session. `questions` says how many such
  * turns the restart cuts.
  */
-export type RestartReport = { agyTurns: number; pid: number | null; turns: string; excluded?: number; questions?: number; modelCalls?: number; imageCalls?: number };
+export type RestartReport = { agyTurns: number; pid: number | null; turns: string; excluded?: number; questions?: number; modelCalls?: number; imageCalls?: number; heldCalls?: number };
 
 export function restartReport(turns: readonly AgyTurnInfo[], pid: number | null, now: number, exclude?: string): RestartReport {
   const present = exclude ? turns.filter((turn) => turn.id !== exclude) : [...turns];
