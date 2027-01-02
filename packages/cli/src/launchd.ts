@@ -390,6 +390,7 @@ export function restartAgent(home: string = homeDir(), opts: RestartOptions = {}
     }
     if (pid === null) return startIdle();
     guard.check();
+    opts.beforeSignal?.(pid);
     try {
       process.kill(pid, "SIGTERM");
     } catch {

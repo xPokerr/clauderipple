@@ -7,14 +7,14 @@ import { bundlePath, BUNDLE_ID, launcherPath, launcherScript } from "./bundle.ts
 import { agentOwnership, agentPid, LABEL, launchctl, restartAgent } from "./launchd.ts";
 import { claimedElsewhere, ownerHomeKey, ownersPath, readOwners } from "./owners.ts";
 import { plistProgramArguments } from "./registration.ts";
-import { listenPids, probeRestart, probeStatus } from "./router-state.ts";
+import { plistEnvironment } from "./ownership.ts";
+import { listenPids, probeRestart, readRestartState, routerIdentity } from "./router-state.ts";
 import { DEFAULTS } from "../../router/src/config.ts";
 import { withFileLock } from "../../router/src/locked-file.ts";
 
 const ROUTER = "packages/router/src/index.ts";
 const MOD = "packages/mod";
 const PLUGIN_DIRS = "CLAUDE_CODE_PLUGIN_DIRS";
-const BADGE = "export CLAUDERIPPLE_DEV_BUILD=1\n";
 const PID_POLL_MS = 250;
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const json = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
@@ -31,9 +31,10 @@ export type SwitchOps = {
   registered: (home: string) => boolean;
   deps: (repo: string) => boolean;
   ownedPorts: (pid: number, ports: Ports) => boolean;
-  activity: (pid: number, ports: Ports) => number | null;
+  identity: (home: string, pid: number) => ReturnType<typeof routerIdentity>;
+  activity: (home: string, pid: number) => number | null;
   ready: (pid: number, ports: Ports) => boolean;
-  restart: (home: string, knownCommands: readonly string[]) => boolean;
+  restart: (home: string, knownCommands: readonly string[], beforeSignal: (pid: number) => void) => boolean;
   sign: (app: string) => void;
   verifySignature: (app: string) => void;
   sleep: (ms: number) => void;
@@ -54,7 +55,11 @@ const mac: SwitchOps = {
   registered(home) {
     const plist = path.join(os.homedir(), "Library/LaunchAgents", `${LABEL}.plist`);
     const loaded = launchctl(["print", `gui/${process.getuid!()}/${LABEL}`]);
-    const args = plistProgramArguments(read(plist));
+    const text = read(plist);
+    if (process.env.CLAUDE_SETTINGS_PATH || plistEnvironment(text).CLAUDE_SETTINGS_PATH || /^\s*CLAUDE_SETTINGS_PATH\s*(?:=>|=)/m.test(loaded.out)) {
+      throw new Error("ripple-switch does not support a custom CLAUDE_SETTINGS_PATH; no files changed.");
+    }
+    const args = plistProgramArguments(text);
     return agentOwnership(home).state === "ours" && args.length === 1 && args[0] === launcherPath(home)
       && loaded.ok && loaded.out.split("\n").some(line => line.trim() === `path = ${plist}`)
       && loaded.out.split("\n").some(line => line.trim() === `program = ${launcherPath(home)}`);
@@ -66,14 +71,14 @@ const mac: SwitchOps = {
     const owners = listenPids(port);
     return owners?.length === 1 && owners[0] === pid;
   }),
-  activity(pid, ports) {
-    const state = probeStatus(`http://127.0.0.1:${ports.admin}/api/status`, 3_000);
-    const count = (state?.stats as { inFlight?: unknown } | undefined)?.inFlight;
-    if (state?.pid !== pid || typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return null;
-    // shortcut: the admin status does not expose ingress activity; treat even idle ingress connections as busy until it does.
-    const ingress = spawnSync("lsof", ["-nP", "-a", "-p", String(pid), `-iTCP:${ports.ingress}`, "-sTCP:ESTABLISHED", "-t"], { encoding: "utf8", timeout: 2_000 });
-    if (ingress.status === 1 && !ingress.stdout && !ingress.stderr) return count;
-    return ingress.status === 0 && ingress.stdout.trim() === String(pid) ? count + 1 : null;
+  identity: (home, pid) => routerIdentity(home, { expectedPid: pid }),
+  activity(home, pid) {
+    // Do not exclude the caller's turn: a normal switch must not interrupt that turn either.
+    const state = readRestartState(home, probeRestart, "");
+    if (!state || typeof state !== "object" || state.pid !== pid) return null;
+    const { agyTurns, modelCalls } = state;
+    if (!Number.isSafeInteger(agyTurns) || agyTurns < 0 || modelCalls === undefined || !Number.isSafeInteger(modelCalls) || modelCalls < 0) return null;
+    return agyTurns + modelCalls;
   },
   ready(pid, ports) {
     if (!mac.ownedPorts(pid, ports)) return false;
@@ -81,11 +86,11 @@ const mac: SwitchOps = {
     return !!admin && admin !== "missing" && admin.pid === pid && [ports.proxy, ports.ingress].every(port =>
       spawnSync("/usr/bin/nc", ["-z", "-G", "1", "127.0.0.1", String(port)], { stdio: "ignore", timeout: 2_000 }).status === 0);
   },
-  restart(home, commands) {
-    const result = restartAgent(home, { onProgress: console.log }, launchctl, pid => {
+  restart(home, commands, beforeSignal) {
+    const result = restartAgent(home, { onProgress: console.log, beforeSignal }, launchctl, pid => {
       const current = processInfo();
       if (!current || current.pid !== pid) return "absent";
-      return commands.includes(current.command) ? "ours" : "other";
+      return commands.includes(current.command) ? mac.identity(home, pid) : "other";
     });
     return result === "drained" || result === "kickstarted";
   },
@@ -159,11 +164,12 @@ export function rippleSwitch(mode: Mode | "status", force = false, user = os.hom
   if (!ops.deps(repo)) throw new Error(`Cannot verify target dependencies. With Node 24+ and npm on PATH, run: cd ${shellQuote(repo)} && npm ci`);
   if (!current || !running || !ops.registered(home)) throw new Error("Expected a running source-checkout router owned by the standard ClaudeRipple LaunchAgent; no files changed.");
   const ports = portsFor(home);
+  if (ops.identity(home, current.pid) !== "ours") throw new Error("Cannot verify the router installation ID and PID; no files changed.");
   if (!ops.ownedPorts(current.pid, ports)) throw new Error("The running router does not own all configured ports; no files changed.");
   if (!force) {
     let activity: number | null = null;
     for (let i = 0; i < 3; i++) {
-      activity = ops.activity(current.pid, ports);
+      activity = ops.activity(home, current.pid);
       if (activity === 0) break;
       if (i === 0) ops.print("Waiting briefly for the router to become idle…");
       if (i < 2) ops.sleep(1_000);
@@ -186,12 +192,9 @@ export function rippleSwitch(mode: Mode | "status", force = false, user = os.hom
     }
     fs.accessSync(installed.node, fs.constants.X_OK);
     const command = (root: string) => `${installed.node} ${within(root, ROUTER)}`;
-    const script = (m: Mode) => {
-      const base = launcherScript({ home, node: installed.node, script: within(repos[m], ROUTER) });
-      return m === "dev" ? base.replace("\nexec ", `\n${BADGE}exec `) : base;
-    };
+    const script = (m: Mode, developmentBuild = m === "dev") => launcherScript({ home, node: installed.node, script: within(repos[m], ROUTER), developmentBuild });
     const liveCommand = command(repos[running]);
-    if (current.command !== liveCommand || ![script(running), script(running).replace(BADGE, "")].includes(l.before.toString())) {
+    if (current.command !== liveCommand || ![script(running), script(running, false)].includes(l.before.toString())) {
       throw new Error("The router launcher is not the expected generated launcher; no files changed.");
     }
     const config = JSON.parse(s.before.toString());
@@ -210,8 +213,10 @@ export function rippleSwitch(mode: Mode | "status", force = false, user = os.hom
       config.env[PLUGIN_DIRS] = dirs.map(dir => dir === oldMod ? modDir(mode) : dir).join(path.delimiter);
       changes.push([ownerFile, json(store)], [s, json(config)]);
     }
-    if (repo !== installed.repo) {
+    if (repo !== installed.repo || (installed.developmentBuild === true) !== (mode === "dev")) {
       for (const [key, file] of Object.entries(rel)) installed[key] = within(repo, file);
+      if (mode === "dev") installed.developmentBuild = true;
+      else delete installed.developmentBuild;
       changes.push([p, json({ ...installed, repo })]);
     }
     const launcherChanged = l.before.toString() !== script(mode);
@@ -226,6 +231,9 @@ export function rippleSwitch(mode: Mode | "status", force = false, user = os.hom
     let signing = false, restarting = false;
     const targetCommand = command(repo);
     const commands = [liveCommand, targetCommand];
+    const requireIdle = (pid: number) => {
+      if (!force && ops.activity(home, pid) !== 0) throw new Error("Router became busy or activity could not be verified; not stopping it.");
+    };
     const verify = (expected: string, previousPid: number | null) => {
       for (let i = 0; i < 20; i++) {
         const proc = ops.process();
@@ -248,8 +256,12 @@ export function rippleSwitch(mode: Mode | "status", force = false, user = os.hom
         signing = true;
         ops.sign(app);
         ops.verifySignature(app);
-        restarting = true;
-        if (!ops.restart(home, commands)) throw new Error("LaunchAgent restart failed");
+        if (ops.process()?.pid !== current.pid) throw new Error("The running router changed during signing.");
+        if (!ops.restart(home, commands, pid => {
+          if (pid !== current.pid) throw new Error("The running router changed before restart.");
+          requireIdle(pid);
+          restarting = true;
+        })) throw new Error("LaunchAgent restart failed");
       }
       verify(targetCommand, restarting ? current.pid : null);
     } catch (error) {
@@ -277,8 +289,12 @@ export function rippleSwitch(mode: Mode | "status", force = false, user = os.hom
       if (restarting && failures.length === 0) {
         try {
           const beforeRestart = ops.process()?.pid ?? null;
-          if (!ops.restart(home, commands)) throw new Error("LaunchAgent rollback restart failed");
-          verify(liveCommand, beforeRestart);
+          if (beforeRestart === current.pid && ops.ready(current.pid, ports)) {
+            restarting = false;
+          } else {
+            if (!ops.restart(home, commands, requireIdle)) throw new Error("LaunchAgent rollback restart failed");
+            verify(liveCommand, beforeRestart);
+          }
         } catch (err) { failures.push(String(err)); }
       }
       throw new Error(`${error}\n${failures.length ? `ROLLBACK NOT VERIFIED: ${failures.join("; ")}` : restarting ? `ROLLBACK VERIFIED: restored files and restarted ${running}.` : "Files restored; the switch did not restart the router."}`);

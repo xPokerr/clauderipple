@@ -585,9 +585,10 @@ existing source LaunchAgent: `~/clauderipple` (main) and
 `~/Coding/experiments/clauderipple/clauderipple-worktrees/dev` (dev). Run `npm ci`
 in the target checkout first if the command reports missing dependencies.
 
-Switch when idle. The command checks the router's admin activity and treats any
-open ingress connection as busy; `--force` bypasses that check and can interrupt
-work. The admin status can refresh provider health or quota, but the switch
+Switch when idle. The command checks active model calls and Antigravity turns again
+before it stops the router. If an older router cannot report both, update it first;
+`--force` bypasses the activity check and can interrupt work. Custom
+`CLAUDE_SETTINGS_PATH` registrations are not supported. The admin status can refresh provider health or quota, but the switch
 sends no inference requests. The router restarts and shares the same accounts,
 config, CA and logs; only use a dev checkout you trust with that state. A failed
 start restores the registration and verifies the previous router, or reports

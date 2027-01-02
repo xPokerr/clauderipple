@@ -24,7 +24,7 @@ export type Registration = {
   bundleId: string;
   env: Record<string, string>;
   /** macOS source checkout: the small .app the agent runs so Login Items says "ClaudeRipple". */
-  bundle: { node: string; script: string; version: string } | null;
+  bundle: { node: string; script: string; version: string; developmentBuild?: boolean } | null;
 };
 
 /**
@@ -37,7 +37,15 @@ export function registration(rt: Runtime, home: string, version: string, platfor
   if (rt.packaged || platform === "win32" || platform === "linux") {
     return { program: rt.node, args: [rt.router], bundleId: "com.clauderipple.app", env: { ...rt.env, ...settingsEnv }, bundle: null };
   }
-  return { program: launcherPath(home), args: [], bundleId: BUNDLE_ID, env: settingsEnv, bundle: { node: rt.node, script: rt.router, version } };
+  return { program: launcherPath(home), args: [], bundleId: BUNDLE_ID, env: settingsEnv, bundle: { node: rt.node, script: rt.router, version, ...buildRegistration(rt, home) } };
+}
+
+function buildRegistration(rt: Runtime, home: string): { developmentBuild?: true } {
+  try {
+    const saved = JSON.parse(readText(path.join(home, "paths.json")) ?? "null");
+    if (saved?.repo === rt.repo && saved.install?.kind === "checkout" && saved.developmentBuild === true) return { developmentBuild: true };
+  } catch { /* No matching build registration. */ }
+  return {};
 }
 
 /** The single execution contract the GUI, admin API, hooks and supervisor read (`paths.json`). */
@@ -49,7 +57,7 @@ export function writePaths(rt: Runtime, home: string): string {
   ensureInstallationId(home);
   fs.writeFileSync(
     file,
-    JSON.stringify({ node: rt.node, env: rt.env, cli: rt.cli, router: rt.router, hookScript: rt.hookScript, repo: rt.repo, install: installKind(rt, { stateHome: home }) }, null, 2) + "\n",
+    JSON.stringify({ node: rt.node, env: rt.env, cli: rt.cli, router: rt.router, hookScript: rt.hookScript, repo: rt.repo, ...buildRegistration(rt, home), install: installKind(rt, { stateHome: home }) }, null, 2) + "\n",
   );
   return file;
 }
@@ -173,7 +181,7 @@ export function launchdSupervisor(reg: Registration, home: string, run: launchd.
   return {
     inspect() {
       const text = readText(launchd.plistPath());
-      const bundleCurrent = !reg.bundle || readText(launcherPath(home)) === launcherScript({ home, node: reg.bundle.node, script: reg.bundle.script });
+      const bundleCurrent = !reg.bundle || readText(launcherPath(home)) === launcherScript({ home, ...reg.bundle });
       const current = text !== null && text === launchd.renderPlist({ ...opts, stdoutLog }) && bundleCurrent;
       const installedHome = text ? plistEnvironment(text).CLAUDERIPPLE_HOME ?? null : null;
       // Do not throw: doctor and repair serve the menu-bar app and must still say what they know.
@@ -182,7 +190,7 @@ export function launchdSupervisor(reg: Registration, home: string, run: launchd.
       return view(text ? plistProgramArguments(text) : [], text !== null, current, state.value, pid.value, installedHome, state.error ?? pid.error);
     },
     register() {
-      if (reg.bundle) writeBundle({ home, node: reg.bundle.node, script: reg.bundle.script, version: reg.bundle.version });
+      if (reg.bundle) writeBundle({ home, ...reg.bundle });
       return launchd.installAgent(opts, run);
     },
     start: () => launchd.startAgent(home, run),

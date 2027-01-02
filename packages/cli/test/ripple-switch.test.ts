@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { bundlePath, launcherPath, launcherScript } from "../src/bundle.ts";
+import { registration, writePaths } from "../src/registration.ts";
 import { ownersPath } from "../src/owners.ts";
 import { rippleSwitch } from "../src/ripple-switch.ts";
 import type { SwitchOps } from "../src/ripple-switch.ts";
@@ -43,7 +44,7 @@ function fixture(t: TestContext) {
   put(signature, "original signature");
   const tracked = [paths, settings, ownersPath(settings), launcher, signature, config];
   const bytes = () => tracked.map(get);
-  const state = { running: { pid: 100, command: cmd(main) } as { pid: number; command: string } | null, restarts: 0, checks: 0, busy: 0, deps: true, fail: "" };
+  const state = { running: { pid: 100, command: cmd(main) } as { pid: number; command: string } | null, restarts: 0, checks: 0, busy: 0, busyAfterSign: false, foreign: false, deps: true, fail: "" };
   const lines: string[] = [];
   const ops: SwitchOps = {
     process: () => state.running,
@@ -54,10 +55,12 @@ function fixture(t: TestContext) {
       return true;
     },
     ready: () => state.fail !== "ports" || state.restarts > 1,
+    identity: () => state.foreign ? "other" : "ours",
     activity: () => { state.checks++; return state.busy; },
-    restart(seen, commands) {
+    restart(seen, commands, beforeSignal) {
       assert.equal(seen, home);
       assert.deepEqual(new Set(commands), new Set([cmd(main), cmd(dev)]));
+      if (state.running) beforeSignal(state.running.pid);
       state.restarts++;
       if (state.restarts === 1 && state.fail === "start") {
         state.running = null;
@@ -67,7 +70,7 @@ function fixture(t: TestContext) {
       state.running = { pid: 100 + state.restarts, command: cmd(repo) };
       return true;
     },
-    sign() { put(signature, "new signature"); },
+    sign() { put(signature, "new signature"); if (state.busyAfterSign) state.busy = 1; },
     verifySignature() { assert.ok(get(signature)); },
     sleep() {},
     print: line => lines.push(line),
@@ -85,6 +88,12 @@ test("switches main → dev → main, preserving unrelated registration and sett
     assert.equal(fs.statSync(f.launcher).mode & 0o777, 0o751);
     const paths = JSON.parse(f.get(f.paths));
     assert.equal(paths.repo, repo);
+    assert.equal(paths.developmentBuild === true, mode === "dev");
+    const rt = { ...paths, packaged: false };
+    assert.equal(launcherScript({ home: path.dirname(f.paths), ...registration(rt, path.dirname(f.paths), "0.0.0", "darwin").bundle! }), f.get(f.launcher));
+    writePaths(rt, path.dirname(f.paths));
+    assert.equal(JSON.parse(f.get(f.paths)).developmentBuild === true, mode === "dev");
+    fs.writeFileSync(f.paths, JSON.stringify(paths));
     for (const k of ["router", "cli", "hookScript"]) assert.ok(paths[k].startsWith(repo + "/packages/"));
     assert.deepEqual(paths.extra, [1, 2]);
     assert.deepEqual(paths.env, { KEEP: "yes" });
@@ -107,6 +116,24 @@ test("busy abort retries without changing files; --force skips activity only", t
   f.run("dev", true);
   assert.equal(f.state.checks, 3);
   assert.equal(f.state.restarts, 1);
+});
+
+test("activity after signing restores files without stopping the router", t => {
+  const f = fixture(t);
+  const before = f.bytes();
+  f.state.busyAfterSign = true;
+  assert.throws(() => f.run("dev"), /became busy/);
+  assert.equal(f.state.restarts, 0);
+  assert.deepEqual(f.bytes(), before);
+});
+
+test("even --force cannot switch a mismatched installation ID", t => {
+  const f = fixture(t);
+  const before = f.bytes();
+  f.state.foreign = true;
+  assert.throws(() => f.run("dev", true), /installation ID and PID/);
+  assert.equal(f.state.restarts, 0);
+  assert.deepEqual(f.bytes(), before);
 });
 
 for (const failure of ["start", "wrong checkout", "ports"]) {
