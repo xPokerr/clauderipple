@@ -2046,7 +2046,7 @@ export class Sessions {
   }
 
   /**
-   * The Claude app's own sidebar line for each of its sessions: the last wrap_up's recap, first
+   * The Claude app's own sidebar line for each of its sessions: the current turn's recap, first
    * sentence only. Read from the transcript's tail window, and only when that file grew; the list is
    * re-sent only when a line actually changed, so an idle poll costs nothing.
    */
@@ -2062,7 +2062,7 @@ export class Sessions {
       const size = this.desktop.transcriptSize(s.id);
       const cached = this.statuses.get(s.id);
       if (cached && cached.size === size) continue;
-      const wrap = this.desktop.wrapUp(s.id);
+      const wrap = this.desktop.wrapUp(s.id, "turn");
       const status = wrap ? firstSentence(wrap.recap, STATUS_CAP) : "";
       this.statuses.set(s.id, { size, status });
       // A blocked question nobody has answered is still work the person owes, and a newer message
@@ -2088,7 +2088,7 @@ export class Sessions {
   /** The wrap_up a Claude app session's newest turn left; null for any session the app does not own. */
   private desktopWrapUp(id: string): TurnWrapUp | null {
     const desktopId = this.records.get(id)?.sdkSessionId ?? id;
-    return this.desktop?.has(desktopId) ? this.desktop.wrapUp(desktopId) : null;
+    return this.desktop?.has(desktopId) ? this.desktop.wrapUp(desktopId, "turn") : null;
   }
 
   /**
@@ -2167,7 +2167,7 @@ export class Sessions {
       if (!previous) continue;
       if (permission && !previous.permission) this.alert(s.id, { kind: "permission" });
       else if (previous.state === "running" && s.state === "idle") {
-        const wrap = this.desktop.wrapUp(s.id);
+        const wrap = this.desktop.wrapUp(s.id, "turn");
         if (!wrap?.ask) this.alert(s.id, { kind: "result", ok: this.desktop.turnOutcome(s.id) ?? true });
         else {
           // A blocked question keeps the session on "someone must answer" until they do.

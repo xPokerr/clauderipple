@@ -126,6 +126,7 @@ const settle = async () => { for (let i = 0; i < 6; i++) await tick(); };
 const boardOf = (sessions: Sessions, id = bridgeId): SessionBoard | undefined => sessions.list().find(s => s.id === id)?.board;
 const said = (text: string, uuid: string) => ({ type: "assistant", uuid, message: { id: `m-${uuid}`, model: "test", content: [{ type: "text", text }] } });
 const closing = (input: Record<string, unknown>, id = "toolu-wrap") => ({ type: "assistant", uuid: `a-${id}`, message: { id: `m-${id}`, model: "test", content: [{ type: "tool_use", id, name: "mcp__ccd_turn__wrap_up", input }] } });
+const closingResult = (id = "toolu-wrap") => ({ type: "user", uuid: `result-${id}`, message: { content: [{ type: "tool_result", tool_use_id: id, content: "Shown" }] } });
 const human = (content: string, uuid: string) => ({ type: "user", uuid, message: { content } });
 
 test("a Remote Control session: its approvals oldest first, gone once decided, and never in a push", async t => {
@@ -194,7 +195,7 @@ function listed(t: TestContext, lines: unknown[], extra: Partial<SessionsOptions
 }
 
 test("a listed Claude app session: the closing box after its turn, gone when read, and back only with a newer end", async t => {
-  const f = listed(t, [said("Long answer", "a1"), closing({ recap: "Fixed it.", ask: "Ship it?", actions: [{ label: "Ship", message: "Ship it now" }, { label: "Wait" }] })]);
+  const f = listed(t, [said("Long answer", "a1"), closing({ recap: "Fixed it.", ask: "Ship it?", actions: [{ label: "Ship", message: "Ship it now" }, { label: "Wait" }] }), closingResult()]);
   await f.poll();
   assert.equal(f.row().board, undefined, "a running turn has no end");
   const sent = f.sent();
@@ -243,7 +244,7 @@ test("a message the person sends ends the board at once, and an unchanged transc
   await settle();
   f.registry.get(bridgeId)!.status = "busy"; f.status("running"); f.advance();
   await f.sessions.pollDesktop(); f.advance(); await f.sessions.pollDesktop();
-  fs.appendFileSync(f.file, line(human("Go", "u2")) + line(closing({ recap: "Fixed.", ask: "Next?", blocked: true })));
+  fs.appendFileSync(f.file, line(human("Go", "u2")) + line(closing({ recap: "Fixed.", ask: "Next?", blocked: true })) + line(closingResult()));
   f.advance(); await f.sessions.pollDesktop();
   assert.equal(boardOf(f.sessions), undefined);
   f.registry.get(bridgeId)!.status = "idle"; f.status("idle");
@@ -263,7 +264,7 @@ test("a message the bridge refused has answered nothing: the question and its re
   const f = bridgeFixture(t, { failSend: true });
   f.sessions.log(bridgeId);
   environmentSession(f);
-  fs.appendFileSync(f.file, line(human("Go", "u2")) + line(closing({ recap: "Fixed.", ask: "Next?", actions: [{ label: "Go on" }] })));
+  fs.appendFileSync(f.file, line(human("Go", "u2")) + line(closing({ recap: "Fixed.", ask: "Next?", actions: [{ label: "Go on" }] })) + line(closingResult()));
   f.sessions.markUnread(bridgeId);
   f.advance(); await f.sessions.pollDesktop(); await settle();
   assert.equal(boardOf(f.sessions)?.wrap?.replies.length, 1);
@@ -296,7 +297,7 @@ test("a phone's own session: answer, closing box and failure from its own log, a
   const gate = Promise.withResolvers<void>();
   const f = hosted(t, async function* (n) {
     if (n === 1) { yield text("First answer", "m1"); yield ok; }
-    if (n === 2) { yield text("Words", "m2", [{ type: "tool_use", id: "w", name: "mcp__ccd_turn__wrap_up", input: { recap: "All done." } }]); yield ok; }
+    if (n === 2) { yield text("Words", "m2", [{ type: "tool_use", id: "w", name: "mcp__ccd_turn__wrap_up", input: { recap: "All done." } }]); yield { ...closingResult("w"), parent_tool_use_id: null }; yield ok; }
     if (n === 3) { yield text("Trying", "m3"); await gate.promise; yield { ...ok, subtype: "error", is_error: true, result: "The model is\noverloaded" }; }
   });
   const id = await f.create();
@@ -317,6 +318,25 @@ test("a phone's own session: answer, closing box and failure from its own log, a
   assert.deepEqual(boardOf(next, id), { error: "The model is overloaded" }, "the first list after a restart still says why");
   next.markSeen(id);
   assert.equal(boardOf(next, id), undefined);
+});
+
+test("the phone board ignores missing and failed wrap-up results", async t => {
+  const f = hosted(t, async function* () {
+    const tool = "mcp__ccd_turn__wrap_up";
+    yield text("", "m1", [
+      { type: "tool_use", id: "denied", name: tool, input: { ask: "Denied?" } },
+      { type: "tool_use", id: "missing", name: tool, input: { ask: "Missing?" } },
+    ]);
+    yield { type: "user", parent_tool_use_id: null, message: { content: [
+      { type: "tool_result", tool_use_id: "denied", is_error: true, content: "Denied" },
+      { type: "tool_result", tool_use_id: "different", content: "Unrelated success" },
+    ] } };
+    yield text("Plain answer", "m2");
+    yield ok;
+  });
+  const id = await f.create();
+  await f.until(() => f.sessions.summaryOf(id)?.state === "idle");
+  assert.deepEqual(boardOf(f.sessions, id), { answer: "Plain answer" });
 });
 
 test("two approvals at once in a phone's own session: the second is counted and sent", async t => {
@@ -392,7 +412,7 @@ const apiError = { type: "assistant", uuid: "api", isApiErrorMessage: true, mess
 const personMessage = (sessions: Sessions) => (sessions as unknown as { personMessage(id: string): void }).personMessage(MAC);
 
 test("earlier turns a reconnect appended again do not take the newest end's place, nor bring an answered one back", async t => {
-  const old = [dated(human("Do it", "u1"), 1), dated(said("Old words.", "a1"), 2), dated(closing({ recap: "Old.", ask: "Old question?", blocked: true }), 3), dated(apiError, 4)];
+  const old = [dated(human("Do it", "u1"), 1), dated(said("Old words.", "a1"), 2), dated(closing({ recap: "Old.", ask: "Old question?", blocked: true }), 3), dated(closingResult(), 3), dated(apiError, 4)];
   const f = listed(t, [...old, dated(human("Yes", "u2"), 5), dated(said("Shipped.", "a2"), 6)]);
   await f.end();
   assert.deepEqual(f.row().board, { answer: "Shipped." });
@@ -410,7 +430,7 @@ test("earlier turns a reconnect appended again do not take the newest end's plac
 });
 
 test("what a reconnect appended again before this computer first read the session is not its newest end", async t => {
-  const old = [dated(human("Publish?", "u1b"), 1), dated(closing({ recap: "Old.", ask: "Publish now?", actions: [{ label: "Publish", message: "Publish it" }] }), 3), dated(apiError, 4)];
+  const old = [dated(human("Publish?", "u1b"), 1), dated(closing({ recap: "Old.", ask: "Publish now?", actions: [{ label: "Publish", message: "Publish it" }] }), 3), dated(closingResult(), 3), dated(apiError, 4)];
   const f = listed(t, [...old, dated(human("Yes", "u2"), 5), dated(said("Shipped.", "a2"), 6), ...old.map(value => ({ ...value, slug: "moved" }))]);
   await f.end();
   assert.deepEqual(f.row().board, { answer: "Shipped." });
@@ -448,7 +468,7 @@ test("a worker's report does not take away an answer nobody has read", async t =
 
 test("a message delivered long after it was typed still ends the question before it", async t => {
   const filler = Array.from({ length: 200 }, (_, i) => ({ type: "attachment", uuid: `filler-${i}`, timestamp: at(10), attachment: { type: "file", text: "x".repeat(2000) } }));
-  const f = listed(t, [...filler, dated(closing({ recap: "Done.", ask: "Next?" }), 20)]);
+  const f = listed(t, [...filler, dated(closing({ recap: "Done.", ask: "Next?" }), 20), dated(closingResult(), 20)]);
   await f.end();
   assert.equal(f.row().board?.wrap?.ask, "Next?");
   f.write(dated(human("Typed during the turn", "u2"), 5));
@@ -509,7 +529,7 @@ test("word that a message arrived, later than its answer and the poll that read 
   assert.equal(f.row().board, undefined, "one sent after it answers it");
   // A question it ended on is as new: it goes on waiting for the person.
   f.status("busy");
-  f.write(dated(human("Go on", "u3"), 8), dated(closing({ recap: "Done.", ask: "Ship it?", blocked: true }), 9));
+  f.write(dated(human("Go on", "u3"), 8), dated(closing({ recap: "Done.", ask: "Ship it?", blocked: true }), 9), dated(closingResult(), 9));
   await f.end();
   assert.equal(f.row().attention?.reason, "question");
   arrived(Date.parse(at(8)));
@@ -539,7 +559,7 @@ test("an answered end stays answered while the cached size is behind the positio
 });
 
 test("a short turn of a listed session, reported by the mod between two polls, shows its own end at once", async t => {
-  const f = listed(t, [closing({ recap: "Before.", ask: "Ship it?" })]);
+  const f = listed(t, [closing({ recap: "Before.", ask: "Ship it?" }), closingResult()]);
   await f.end();
   assert.equal(f.row().board?.wrap?.recap, "Before.");
   const store = new ActivityStore({ now: f.now, summarize: () => "", onChange() {} });
@@ -551,7 +571,7 @@ test("a short turn of a listed session, reported by the mod between two polls, s
   f.write(human("Ship it", "u2"));
   report("responding");
   assert.equal(f.row().state, "running");
-  f.write(closing({ recap: "Shipped.", ask: "Anything else?" }, "toolu-shipped"));
+  f.write(closing({ recap: "Shipped.", ask: "Anything else?" }, "toolu-shipped"), closingResult("toolu-shipped"));
   const sent = f.sent();
   report("idle");
   assert.equal(f.row().state, "idle");

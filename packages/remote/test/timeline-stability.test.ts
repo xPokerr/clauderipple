@@ -49,17 +49,18 @@ test("the closing box waits for its turn to end, then stays where it was drawn w
     { kind: "state", state: "running" },
     call("m1", "bash-1", "Bash"),
     box,
+    { kind: "tool_result", toolUseId: "wrap-1", ok: true, text: "Shown" },
     say("m2", "Here is the summary."),
     { kind: "state", state: "idle" },
     { kind: "state", state: "running" },
     call("m3", "bash-2", "Bash"),
   ]);
   assertStable(events);
-  assert.deepEqual(timelineItems(reduce(events.slice(0, 4))).map(row => row.type), ["toolGroup", "assistant"], "no box while its turn runs");
-  assert.deepEqual(timelineItems(reduce(events.slice(0, 5))).map(row => row.type), ["toolGroup", "assistant", "wrapUp"], "drawn under the closing words when the turn ends");
-  assert.deepEqual(timelineItems(reduce(events.slice(0, 6))).map(row => row.type), ["toolGroup", "assistant", "wrapUp"], "a new turn does not take it back");
+  assert.deepEqual(timelineItems(reduce(events.slice(0, 5))).map(row => row.type), ["toolGroup", "assistant"], "no box while its turn runs");
+  assert.deepEqual(timelineItems(reduce(events.slice(0, 6))).map(row => row.type), ["toolGroup", "assistant", "wrapUp"], "drawn under the closing words when the turn ends");
+  assert.deepEqual(timelineItems(reduce(events.slice(0, 7))).map(row => row.type), ["toolGroup", "assistant", "wrapUp"], "a new turn does not take it back");
   // A caller that does not say when the turn ended (an older screen) draws the box at once, as before.
-  const view = reduce(events.slice(0, 3));
+  const view = reduce(events.slice(0, 4));
   assert.equal(timelineItems({ items: view.items, state: view.state }).at(-1)?.type, "wrapUp");
 });
 
@@ -67,10 +68,23 @@ test("a box whose call arrived after the turn already read as ended is drawn at 
   const events = sequence([
     { kind: "state", state: "idle" },
     call("w", "wrap-1", "mcp__ccd_turn__wrap_up", { recap: "Done.", ask: "Ship it?", actions: [{ label: "Ship" }] }),
+    { kind: "tool_result", toolUseId: "wrap-1", ok: true, text: "Shown" },
     { kind: "state", state: "running" },
   ]);
   assertStable(events);
   assert.equal(timelineItems(reduce(events)).at(-1)?.type, "wrapUp");
+});
+
+test("an interrupted or denied wrap-up never draws reply buttons", () => {
+  const box = call("w", "wrap-1", "mcp__ccd_turn__wrap_up", { ask: "Ship it?", actions: [{ label: "Ship" }] });
+  for (const replies of [[], [{ kind: "tool_result", toolUseId: "wrap-1", ok: false, text: "Denied" } as const]]) {
+    const events = sequence([
+      { kind: "state", state: "running" }, box, ...replies,
+      { kind: "tool_result", toolUseId: "another-call", ok: true, text: "Unrelated" },
+      say("m2", "Plain answer"), { kind: "state", state: "idle" },
+    ]);
+    assert.deepEqual(timelineItems(reduce(events)).map(row => row.type), ["assistant"]);
+  }
 });
 
 test("streamed words grow in their row and the finished message replaces it in place", () => {

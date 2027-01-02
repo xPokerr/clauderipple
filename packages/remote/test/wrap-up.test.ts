@@ -28,6 +28,9 @@ const wrapUp = (input: Record<string, unknown>, toolId = "toolu-wrap") => ({
   type: "assistant", uuid: `a-${toolId}`,
   message: { id: `m-${toolId}`, model: "test-model", stop_reason: "tool_use", content: [{ type: "tool_use", id: toolId, name: "mcp__ccd_turn__wrap_up", input }] },
 });
+const wrapResult = (toolId = "toolu-wrap", isError = false) => ({
+  type: "user", message: { content: [{ type: "tool_result", tool_use_id: toolId, is_error: isError, content: isError ? "Denied" : "Shown" }] },
+});
 const done = { type: "result", subtype: "success", is_error: false };
 
 const idleBridge = (): BridgeClient => new BridgeClient({
@@ -78,8 +81,38 @@ function fixture(t: TestContext, opts: { tail?: unknown[]; status?: DesktopProce
   };
 }
 
+test("a denied desktop wrap-up is not exposed as a question or alert", async t => {
+  const f = fixture(t);
+  await f.poll();
+  f.write([wrapUp({ recap: "Denied recap.", ask: "Continue?", blocked: true }), wrapResult("other"), wrapResult("toolu-wrap", true), answer, done]);
+  f.setStatus("idle");
+  f.advance();
+  await f.poll();
+  assert.equal(f.listed().board?.wrap, undefined);
+  assert.notEqual(f.listed().attention?.reason, "question");
+  assert.ok(f.alerts.every(alert => !JSON.stringify(alert).includes("Continue?")));
+});
+
+test("a background turn with a denied wrap-up does not push the previous question again", async t => {
+  const question = { kind: "question", ask: "Restart the router?", blocked: true };
+  const f = fixture(t, { tail: [wrapUp(question), wrapResult(), done] });
+  await f.poll();
+  f.advance(); f.setStatus("idle");
+  await f.poll();
+  assert.deepEqual(f.alerts.map(a => a.body), [question]);
+
+  f.write([spoken("worker", "<task-notification>A worker finished.</task-notification>")]);
+  f.advance(); f.setStatus("busy");
+  await f.poll();
+  f.write([wrapUp({ ask: "Run the tests?", blocked: true }, "denied"), wrapResult("denied", true), done]);
+  f.advance(); f.setStatus("idle");
+  await f.poll();
+  assert.deepEqual(f.alerts.map(a => a.body), [question, { kind: "result", ok: true }]);
+  assert.notEqual(f.listed().attention?.reason, "question");
+});
+
 test("a Mac turn that closed on a wrap_up question pushes the question, not that it finished", async t => {
-  const f = fixture(t, { tail: [wrapUp({ recap: "Found the leak.", ask: "Run the tests now?", blocked: true }), done] });
+  const f = fixture(t, { tail: [wrapUp({ recap: "Found the leak.", ask: "Run the tests now?", blocked: true }), wrapResult(), done] });
   await f.poll();
   assert.equal(f.alerts.length, 0, "the host's first sight of a session only seeds it");
   f.advance(); f.setStatus("idle");
@@ -88,7 +121,7 @@ test("a Mac turn that closed on a wrap_up question pushes the question, not that
 });
 
 test("a wrap_up without an ask, and a turn without one, keep the finished push", async t => {
-  const recapOnly = fixture(t, { tail: [wrapUp({ recap: "All done." }), done] });
+  const recapOnly = fixture(t, { tail: [wrapUp({ recap: "All done." }), wrapResult(), done] });
   await recapOnly.poll();
   recapOnly.advance(); recapOnly.setStatus("idle");
   await recapOnly.poll();
@@ -102,7 +135,7 @@ test("a wrap_up without an ask, and a turn without one, keep the finished push",
 });
 
 test("a blocked question raises an attention the phone clears by opening the session", async t => {
-  const f = fixture(t, { tail: [wrapUp({ recap: "Fixed it.", ask: "Restart the router?", blocked: true }), done] });
+  const f = fixture(t, { tail: [wrapUp({ recap: "Fixed it.", ask: "Restart the router?", blocked: true }), wrapResult(), done] });
   await f.poll();
   f.advance(); f.setStatus("idle");
   await f.poll();
@@ -115,7 +148,7 @@ test("a blocked question raises an attention the phone clears by opening the ses
 });
 
 test("opening a blocked question does not disarm the dead-man switch", async t => {
-  const f = fixture(t, { tail: [wrapUp({ recap: "Fixed it.", ask: "Restart the router?", blocked: true }), done] });
+  const f = fixture(t, { tail: [wrapUp({ recap: "Fixed it.", ask: "Restart the router?", blocked: true }), wrapResult(), done] });
   await f.poll();
   f.advance(); f.setStatus("idle");
   await f.poll();
@@ -138,7 +171,7 @@ test("opening a blocked question does not disarm the dead-man switch", async t =
 });
 
 test("a blocked question left unanswered stops counting as work after WATCH_QUESTION_MS", async t => {
-  const f = fixture(t, { tail: [wrapUp({ recap: "Fixed it.", ask: "Restart the router?", blocked: true }), done] });
+  const f = fixture(t, { tail: [wrapUp({ recap: "Fixed it.", ask: "Restart the router?", blocked: true }), wrapResult(), done] });
   await f.poll();
   f.advance(); f.setStatus("idle");
   await f.poll();
@@ -155,7 +188,7 @@ test("a blocked question left unanswered stops counting as work after WATCH_QUES
 test("a question asked days ago does not arm the dead-man switch when the host reads it", async t => {
   // As found on 2026-12-08: a Claude app session idle since 11-28 with its blocked question unanswered.
   const asked = { ...wrapUp({ recap: "Submitted.", ask: "Submit 1.1.1 for full release?", blocked: true }), timestamp: new Date(Date.now() - 10 * 86_400_000).toISOString() };
-  const f = fixture(t, { tail: [asked, done], status: "idle" });
+  const f = fixture(t, { tail: [asked, wrapResult(), done], status: "idle" });
   await f.poll();
   f.advance();
   await f.poll();
@@ -163,7 +196,7 @@ test("a question asked days ago does not arm the dead-man switch when the host r
 });
 
 test("a desktop-only turn clears stale question attention when work restarts and marks its new finish", async t => {
-  const f = fixture(t, { tail: [wrapUp({ ask: "Continue?", blocked: true }), done] });
+  const f = fixture(t, { tail: [wrapUp({ ask: "Continue?", blocked: true }), wrapResult(), done] });
   await f.poll();
   f.advance(); f.setStatus("idle"); await f.poll();
   assert.equal(f.listed().attention?.reason, "question");
@@ -176,7 +209,7 @@ test("a desktop-only turn clears stale question attention when work restarts and
 });
 
 test("an ask that is not blocked pushes the question but only marks finished output", async t => {
-  const f = fixture(t, { tail: [wrapUp({ recap: "Two options.", ask: "Which one first?" }), done] });
+  const f = fixture(t, { tail: [wrapUp({ recap: "Two options.", ask: "Which one first?" }), wrapResult(), done] });
   await f.poll();
   f.advance(); f.setStatus("idle");
   await f.poll();
@@ -185,7 +218,7 @@ test("an ask that is not blocked pushes the question but only marks finished out
 });
 
 test("the status line is the recap's first sentence, and the list is sent only when it changes", async t => {
-  const f = fixture(t, { tail: [wrapUp({ recap: "Found the leak. Fixed two files." }), done], status: "idle" });
+  const f = fixture(t, { tail: [wrapUp({ recap: "Found the leak. Fixed two files." }), wrapResult(), done], status: "idle" });
   await f.poll();
   assert.equal(f.listed().status, "Found the leak.");
   const sent = f.sent();
@@ -194,7 +227,7 @@ test("the status line is the recap's first sentence, and the list is sent only w
   f.advance();
   await f.poll();
   assert.equal(f.sent(), sent, "an unchanged status sends no list");
-  f.write([spoken("u2"), wrapUp({ recap: "Tests pass. Merged." }, "toolu-wrap-2"), done]);
+  f.write([spoken("u2"), wrapUp({ recap: "Tests pass. Merged." }, "toolu-wrap-2"), wrapResult("toolu-wrap-2"), done]);
   f.advance();
   await f.poll();
   assert.equal(f.listed().status, "Tests pass.");
@@ -211,6 +244,7 @@ test("a bridged session's status and question attention are cleared by the perso
   fs.appendFileSync(f.file, [
     bridgeLine(spoken("p1", "fix the leak")),
     bridgeLine(wrapUp({ recap: "Fixed it, tests pass. Pushed the branch.", ask: "Open the pull request?", blocked: true })),
+    bridgeLine(wrapResult()),
     bridgeLine(done),
   ].join(""));
   f.sessions.log(bridgeId); // the phone opened it: the host now tails it as a bridged record
@@ -237,6 +271,7 @@ test("a bridged turn's result event is pushed as its question", async t => {
   fs.appendFileSync(f.file, [
     bridgeLine(spoken("p1", "fix the leak")),
     bridgeLine(wrapUp({ recap: "Found it.", ask: "Fix it now?", blocked: true })),
+    bridgeLine(wrapResult()),
     bridgeLine(done),
   ].join(""));
   f.sessions.log(bridgeId);
@@ -244,6 +279,13 @@ test("a bridged turn's result event is pushed as its question", async t => {
   assert.deepEqual(f.sessions.pushEvent(bridgeId, { kind: "result", ok: true }), { kind: "question", ask: "Fix it now?", blocked: true });
   const plain = { kind: "result" as const, ok: true };
   assert.deepEqual(f.sessions.pushEvent("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", plain), plain, "a session the app does not own is untouched");
+  fs.appendFileSync(f.file, [
+    bridgeLine(spoken("worker", "<task-notification>A worker finished.</task-notification>")),
+    bridgeLine(wrapUp({ ask: "Run the tests?", blocked: true }, "denied")),
+    bridgeLine(wrapResult("denied", true)),
+    bridgeLine(done),
+  ].join(""));
+  assert.deepEqual(f.sessions.pushEvent(bridgeId, plain), plain, "the latest turn has no accepted question");
 });
 
 test("the question push says what it is and carries the ask in the person's words", () => {

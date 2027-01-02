@@ -632,13 +632,14 @@ export class EventLog {
   }
 
   /**
-   * How the newest turn ended: its last `tool` call's input, its last words when it made no such call, and the error of
+   * How the newest turn ended: its last successful `tool` call's input, its last words when it made no such call, and the error of
    * the result that closed it. Unlike `lastAssistantText` this looks back over that result, never into the turn before.
    * Reads at most TURN_END_READS messages: a long turn whose end says nothing is not read back to its start.
    */
   turnEnd(tool: string): { call?: Text; text: string; error: string } {
     this.assertOpen();
     let text = "", error = "", closed = false;
+    const results = new Map<string, boolean>();
     for (let i = this.entries.length - 1, reads = 0; i >= 0 && reads < TURN_END_READS; i--) {
       const entry = this.entries[i]!;
       if (entry.kind === "turn" || entry.kind === "user") break;
@@ -649,11 +650,12 @@ export class EventLog {
         if (event.kind === "result" && !event.ok) error = event.error ?? "";
         continue;
       }
-      if (entry.kind !== "assistant" || this.restatements.has(entry.seq)) continue;
+      if ((entry.kind !== "assistant" && entry.kind !== "tool_result") || this.restatements.has(entry.seq)) continue;
       reads++;
       const event = this.read(entry);
+      if (event.kind === "tool_result" && !results.has(event.toolUseId)) results.set(event.toolUseId, event.ok);
       if (event.kind !== "assistant") continue;
-      const call = event.tools.findLast(one => one.name === tool && one.input !== undefined);
+      const call = event.tools.findLast(one => one.name === tool && one.input !== undefined && results.get(one.id) === true);
       if (call) return { call: call.input!, text, error };
       if (!text) { const said = typeof event.text === "string" ? event.text : event.text.preview; if (said.trim()) text = said; }
     }

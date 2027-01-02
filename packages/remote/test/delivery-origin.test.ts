@@ -272,7 +272,7 @@ test("an import hands its unsettled deliveries to the tail that goes on from it"
 });
 
 test("another session's message does not answer a closing question; the person's own does", () => {
-  const wrap: Item = { type: "assistant", key: "w", ver: "w", text: "", streaming: false, tools: [{ id: "w-0", name: "mcp__ccd_turn__wrap_up", summary: "", input: JSON.stringify({ recap: "Found the leak.", ask: "Fix it now?", blocked: true }) }], model: "test", at: 1 };
+  const wrap: Item = { type: "assistant", key: "w", ver: "w", text: "", streaming: false, tools: [{ id: "w-0", name: "mcp__ccd_turn__wrap_up", summary: "", input: JSON.stringify({ recap: "Found the leak.", ask: "Fix it now?", blocked: true }), result: { ok: true, text: "Shown" } }], model: "test", at: 1 };
   const delivered: Item = { type: "user", key: "u1", ver: "1", text: "Build finished", at: 2, delivery: { kind: "peer", senderAppId: CHILD, relationship: "nested" } };
   const own: Item = { type: "user", key: "u2", ver: "1", text: "Yes, fix it", at: 3 };
   const open = timelineItems({ state: "idle", items: [wrap, delivered] });

@@ -211,7 +211,7 @@ test("a bridged session pushes when its turn ends, as its transcript has no resu
 test("a bridged turn that closed on a wrap_up question pushes the question; a result line it wrote is not pushed twice", async t => {
   const wrap = { type: "assistant", uuid: "a-wrap", message: { id: "m-wrap", model: "test-model", stop_reason: "tool_use",
     content: [{ type: "tool_use", id: "toolu-wrap", name: "mcp__ccd_turn__wrap_up", input: { recap: "Installed.", ask: "Install it now?" } }] } };
-  const f = fixture(t, { bridgeId: "bridge-session", tail: [wrap] });
+  const f = fixture(t, { bridgeId: "bridge-session", tail: [wrap, { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu-wrap", content: "Shown" }] } }] });
   f.sessions.log(id);
   await f.poll();
   f.advance(); f.setStatus("idle");

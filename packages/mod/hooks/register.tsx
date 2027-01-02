@@ -89,6 +89,7 @@ const cache = atom({ plugin: 'ripple', key: 'cache' } as const, null)
 const warm = atom({ plugin: 'ripple', key: 'warm' } as const, { pings: 0, cost: 0 })
 const warmHere = atom({ plugin: 'ripple', key: 'warmHere' } as const, null)
 const persistent = atom({ plugin: 'ripple', key: 'persistent' } as const, null)
+const persistentWrapTurn = atom({ plugin: 'ripple', key: 'persistentWrapTurn' } as const, null)
 const lastRealReplyAt = atom({ plugin: 'ripple', key: 'lastRealReplyAt' } as const, null)
 const context = atom({ plugin: 'ripple', key: 'context' } as const, null)
 /** Claude Code's own compaction point (settings.json `autoCompactWindow`), tokens or null. */
@@ -3991,8 +3992,38 @@ export const register: Register = on => {
     const waiting = reason === 'waiting'
     const id = waiting && typeof waitId === 'string' ? waitId.trim() : undefined
     if (waiting && !id) return { deny: finish }
-    await update($, persistent, run => run && { ...run, done: !waiting, waitId: id })
-    return { result: 'ok', content: [{ type: 'text', text: waiting ? 'End this turn and resume on wake-up.' : 'Recorded. Give your final answer now.' }] } as ToolCallResult
+    const turn = currentTurn
+    await update($, persistent, run => run && { ...run, done: !waiting, doneTurn: turn, needsUser: reason === 'blocked', waitId: id })
+    return { result: 'ok', content: [{ type: 'text', text: waiting ? 'End this turn and resume on wake-up.' : 'Recorded. Use the desktop wrap-up if required, then give one final answer.' }] } as ToolCallResult
+  })
+  on('tool.call', { tool: 'mcp__ccd_turn__wrap_up' }, async ($, e, next) => {
+    if (e.agentId) return next(e)
+    const { ask, actions, blocked } = e as ToolCallInput & { ask?: string; actions?: unknown[]; blocked?: boolean }
+    const turn = currentTurn
+    if (await read($, persistent) === null) return next(e)
+    if (turn === null) return { deny: finish }
+    // A message delivered mid-turn resets the request budget, not the turn's wrap-up.
+    let claimed = false
+    await update($, persistentWrapTurn, wrapped => {
+      if (wrapped === turn || currentTurn !== turn) return wrapped
+      claimed = true
+      return turn
+    })
+    if (!claimed) return { deny: 'The desktop wrap-up already ran for this turn. Give the final answer now.' }
+    let successful = false
+    try {
+      const run = await read($, persistent)
+      if (currentTurn !== turn || !run?.done || run.doneTurn !== turn) return { deny: `${finish} If waiting, end with plain text without desktop wrap-up.` }
+      if (ask || actions?.length) {
+        if (!run.needsUser) return { deny: `Do not ask for routine follow-up. ${finish}` }
+        if (blocked !== true) return { deny: 'Set blocked: true when asking for a decision on a blocker.' }
+      }
+      const answer = await next(e)
+      successful = answer.deny === undefined && !answer.isError
+      return answer
+    } finally {
+      if (!successful) await update($, persistentWrapTurn, wrapped => wrapped === turn ? null : wrapped)
+    }
   })
   on('prompt.compose', async ($, e, next) => {
     const result = await next(e)
@@ -4134,7 +4165,7 @@ export const register: Register = on => {
     const waiting = run.waitId && (e.background_tasks?.some(task => task.id === run.waitId) ||
       e.session_crons?.some(job => job.id === run.waitId || (!job.recurring && job.prompt === run.waitId)))
     const stop = onStop(run, await $.clock.now(), !!waiting, persistentWorked)
-    await update($, persistent, current => current?.startedAt === run.startedAt ? stop.run : current)
+    await update($, persistent, current => current?.startedAt === run.startedAt && current.doneTurn === run.doneTurn ? stop.run : current)
     if (stop.block === undefined) return result
     persistentWorked = false
     return { ...result, block: stop.block }
@@ -4405,6 +4436,10 @@ export const register: Register = on => {
     if (!e.agentId) {
       const epoch = retireQueue()
       currentTurn = e.turnId
+      // A wake-up is a new main turn, not a new request budget.
+      await update($, persistent, run => run && run.doneTurn !== e.turnId && (run.done || run.waitId)
+        ? { ...run, done: false, doneTurn: undefined, needsUser: undefined, waitId: undefined, endedAt: undefined, lastStop: undefined }
+        : run)
       stopTail.end()
       currentTurnAt = await $.clock.now()
       try { await watchQueue($, e.turnId, currentTurnAt, epoch) } catch { /* optional */ }
